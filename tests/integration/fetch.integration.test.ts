@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createSafeFetch, SafeFetchError } from '../src/index';
+import { createSafeFetch } from '../../src/index';
 
 import fetch from 'node-fetch';
+
+const runIntegration = process.env.SAFE_FETCH_INTEGRATION === '1';
 
 const safeFetch = createSafeFetch({ fetch: fetch as any });
 const api = createSafeFetch({ baseUrl: 'https://jsonplaceholder.typicode.com' });
 
-describe('safeFetch integration with JSONPlaceholder', () => {
+describe.skipIf(!runIntegration)('safeFetch integration with JSONPlaceholder', () => {
     const BASE_URL = 'https://jsonplaceholder.typicode.com';
 
     it('GET /posts/1 returns post with id 1', async () => {
