@@ -1,9 +1,14 @@
 import type { CacheEntrySerialized, FetchOptions } from '../types';
 import { keyMatchesMethod } from '../utils/keyBuilder';
+import {
+  arrayBufferToBase64,
+  base64ToArrayBuffer,
+  legacyDataToArrayBuffer,
+  sanitizeOriginalOptions,
+} from './serialize';
 
-interface CacheEntry {
-  data: any;
-  requestId: string;
+export interface CacheEntry {
+  body: ArrayBuffer;
   headers: Headers;
   status: number;
   statusText: string;
@@ -31,25 +36,23 @@ export class MemoryCache {
   set(key: string, entry: Omit<CacheEntry, 'expires'> & { ttl: number }) {
     const expires = Date.now() + entry.ttl;
     const fullEntry: CacheEntry = {
-      data: entry.data,
-      requestId: entry.requestId,
-      headers: entry.headers,
+      body: entry.body,
+      headers: new Headers(entry.headers),
       status: entry.status,
       statusText: entry.statusText,
       expires,
       tags: entry.tags,
       originalUrl: entry.originalUrl,
-      originalOptions: entry.originalOptions,
+      originalOptions: sanitizeOriginalOptions(entry.originalOptions),
     };
 
-    // 🔥 ИСПРАВЛЕНИЕ: Реально сохраняем данные в Map!
     this.cache.set(key, fullEntry);
 
     // Обновляем порядок ключей для алгоритма LRU (выталкивание старых данных)
     this.keysOrder = this.keysOrder.filter(k => k !== key);
     this.keysOrder.push(key);
 
-    // 🔥 ИСПРАВЛЕНИЕ: Контролируем лимит размера при каждой записи
+    // Контролируем лимит размера при каждой записи
     this.enforceMaxSize();
 
     // Оповещаем подписчиков
@@ -118,38 +121,54 @@ export class MemoryCache {
 
   serialize(): Record<string, CacheEntrySerialized> {
     const result: Record<string, CacheEntrySerialized> = {};
+
     for (const [key, entry] of this.cache.entries()) {
       result[key] = {
-        data: entry.data,
-        requestId: entry.requestId,
+        version: 1,
+        body: arrayBufferToBase64(entry.body),
         headers: Array.from(entry.headers.entries()),
         status: entry.status,
         statusText: entry.statusText,
         expires: entry.expires,
         tags: entry.tags,
         originalUrl: entry.originalUrl,
-        originalOptions: entry.originalOptions,
+        originalOptions: sanitizeOriginalOptions(entry.originalOptions),
       };
     }
+
     return result;
   }
 
   hydrate(data: Record<string, CacheEntrySerialized>) {
-    const entries = Object.entries(data).sort((a, b) => a[1].expires - b[1].expires).slice(-this.maxSize);
+    const entries = Object.entries(data)
+      .sort((a, b) => a[1].expires - b[1].expires)
+      .slice(-this.maxSize);
+
     this.cache.clear();
     this.keysOrder = [];
+
     for (const [key, entry] of entries) {
-      const headers = new Headers(entry.headers);
+      const headers = new Headers(entry.headers ?? []);
+
+      let body: ArrayBuffer;
+      if (typeof entry.body === 'string') {
+        body = base64ToArrayBuffer(entry.body);
+      } else if (entry.body !== undefined) {
+        body = legacyDataToArrayBuffer(entry.body);
+      } else {
+        // Снимок старого формата хранил уже распарсенные данные.
+        body = legacyDataToArrayBuffer(entry.data);
+      }
+
       this.cache.set(key, {
-        data: entry.data,
-        requestId: entry.requestId,
+        body,
         headers,
         status: entry.status,
-        statusText: entry.statusText,
+        statusText: entry.statusText ?? '',
         expires: entry.expires,
-        tags: entry.tags,
+        tags: entry.tags ?? [],
         originalUrl: entry.originalUrl,
-        originalOptions: entry.originalOptions,
+        originalOptions: sanitizeOriginalOptions(entry.originalOptions ?? {}),
       });
       this.keysOrder.push(key);
     }

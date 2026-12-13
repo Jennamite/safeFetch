@@ -31,13 +31,15 @@ export function defaultMiddleware(instance: SafeFetch): Middleware[] {
     // 4. Оптимизационные слои (Дедупликация должна стоять ВЫШЕ кэша, чтобы перехватывать параллельные запросы)
     dedupeMiddleware(instance.dedupeManager),
     batchMiddleware(instance.batchProcessor, instance),
-    cacheMiddleware(instance.cache, instance),
 
-    // 5. Слой обработки ответов (Парсит JSON/текст ошибок и валидирует статус-коды)
-    // Обязан стоять ВЫШЕ исполнителя запросов, чтобы обернуть его в свой try/catch!
+    // 5. Финализация ответа (parse/raw/returnMeta/validateStatus).
+    // Стоит выше кэша, чтобы кэш хранил сырой Response, а не зависящий от опций ctx.data.
     responseMiddleware(),
 
-    // 6. Исполнитель (Конечная точка пайплайна, дальше которой прохода по цепочке next() нет)
+    // 6. Кэш хранит сырое тело и отдаёт новый Response на каждый хит
+    cacheMiddleware(instance.cache, instance),
+
+    // 7. Исполнитель (Конечная точка пайплайна, дальше которой прохода по цепочке next() нет)
     fetchMiddleware(),
   ];
 }

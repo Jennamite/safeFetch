@@ -1,13 +1,25 @@
 import type { Middleware } from '../types';
 import type { SafeFetch } from '../core/SafeFetch';
+import type { CacheEntry } from './MemoryCache';
 import { MemoryCache } from './MemoryCache';
 import { buildCacheKey } from '../utils/keyBuilder';
 import { isSafeMethod } from '../utils/helpers';
 import { throwIfAborted } from '../utils/abort';
 
+function createCachedResponse(entry: CacheEntry): Response {
+  // 204/205/304 не могут иметь тело по спецификации Fetch.
+  const nullBodyStatus = entry.status === 204 || entry.status === 205 || entry.status === 304;
+
+  return new Response(nullBodyStatus ? null : entry.body.slice(0), {
+    status: entry.status,
+    statusText: entry.statusText,
+    headers: new Headers(entry.headers),
+  });
+}
+
 export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middleware {
   return async (ctx, next) => {
-    // 🔥 ИСПРАВЛЕНИЕ: Учитываем глобальные дефолтные настройки инстанса
+    // Учитываем глобальные дефолтные настройки инстанса
     const cacheMode = ctx.options.cache ?? instance.defaults.cache;
     const cacheTTL = ctx.options.cacheTTL ?? instance.defaults.cacheTTL ?? 5 * 60 * 1000;
     const force = ctx.options.force ?? false;
@@ -39,20 +51,6 @@ export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middle
       includeHeaders,
     });
 
-    // Хелпер для воссоздания полноценного Response из кэша
-    const createCachedResponse = (entry: any) => {
-      // 🔥 ИСПРАВЛЕНИЕ: Чтобы не ломать чтение тела, упаковываем данные обратно, если это был JSON/текст
-      const responseBody = typeof entry.data === 'object' && entry.data !== null
-        ? JSON.stringify(entry.data)
-        : String(entry.data ?? '');
-
-      return new Response(responseBody, {
-        status: entry.status ?? 200,
-        statusText: entry.statusText ?? 'OK',
-        headers: entry.headers,
-      });
-    };
-
     // SWR: проверяем наличие устаревшего кэша
     if (staleWhileRevalidate && !force) {
       const staleEntry = cache.get(key, true);
@@ -83,7 +81,7 @@ export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middle
           instance.refreshPending.set(refreshKey, refreshPromise);
         }
 
-        ctx.data = staleEntry.data;
+        ctx.data = undefined;
         ctx.response = createCachedResponse(staleEntry);
         ctx.metadata.cacheHit = true;
         ctx.metadata.stale = true;
@@ -96,7 +94,7 @@ export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middle
     if (!force) {
       const cached = cache.get(key);
       if (cached) {
-        ctx.data = cached.data;
+        ctx.data = undefined;
         ctx.response = createCachedResponse(cached);
         ctx.metadata.cacheHit = true;
         throwIfAborted(ctx);
@@ -107,19 +105,29 @@ export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middle
     // Нет кэша или force: выполняем запрос
     await next();
 
-    // Сохраняем успешный ответ в кэш
-    if (ctx.data !== undefined && !ctx.error && ctx.response) {
-      cache.set(key, {
-        data: ctx.data,
-        requestId: ctx.metadata.requestId,
-        headers: ctx.response.headers,
-        status: ctx.response.status,
-        statusText: ctx.response.statusText,
-        ttl: cacheTTL,
-        tags,
-        originalUrl: ctx.url,
-        originalOptions: ctx.options,
-      });
+    // Сохраняем сырой успешный ответ. Финализация (parse/raw/returnMeta)
+    // происходит выше кэша, поэтому запись не зависит от опций запроса.
+    if (!ctx.error && ctx.response) {
+      const status = ctx.response.status;
+
+      if (status >= 200 && status < 300) {
+        try {
+          const cachedBody = await ctx.response.clone().arrayBuffer();
+
+          cache.set(key, {
+            body: cachedBody,
+            headers: ctx.response.headers,
+            status,
+            statusText: ctx.response.statusText,
+            ttl: cacheTTL,
+            tags,
+            originalUrl: ctx.url,
+            originalOptions: ctx.options,
+          });
+        } catch {
+          // Не превращаем успешный ответ в ошибку из-за проблем кэширования.
+        }
+      }
     }
   };
 }

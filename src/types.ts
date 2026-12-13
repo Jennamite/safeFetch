@@ -222,17 +222,25 @@ export interface SafeFetchInstance {
 }
 
 /**
- * Сериализованная запись кэша (используется для hydrateCache / serializeCache)
+ * Сериализованная запись кэша (используется для hydrateCache / serializeCache).
+ *
+ * Новый формат хранит сырое тело ответа в base64 (`version: 1`), чтобы кэш
+ * не зависел от `returnMeta`/`parse`/`raw`. Поля `data` и `requestId`
+ * оставлены для чтения старых снимков кэша.
  */
 export interface CacheEntrySerialized {
-  data: any;
-  requestId: string;
+  version?: number;
+  /** Сырое тело ответа в base64 (начиная с version: 1) */
+  body?: string;
+  /** Устаревший формат: уже распарсенные данные */
+  data?: any;
+  /** Устаревшее поле */
+  requestId?: string;
   headers: [string, string][];
   status: number;
   statusText: string;
   expires: number;
   tags: string[];
-  // ✅ Добавляем новые поля
   originalUrl: string;
   originalOptions: any; // или Partial<FetchOptions>
 }
