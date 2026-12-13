@@ -264,7 +264,7 @@ const profile = await client.api.v1.users.profile.get();
 
 * **`createSafeFetch(defaultOptions?)`** – Создаёт новый изолированный экземпляр `safeFetch` с глобальными настройками по умолчанию.
 * **`safeFetch(url, options?)`** – Основной callable-экземпляр по умолчанию. Без `returnMeta` возвращает `Promise<T>`, с `returnMeta: true` — `Promise<FetchResult<T>>` (типы различаются overload'ами).
-* **`api.use(...middlewares)`** / **`api.prepend(...middlewares)`** – Регистрация пользовательских слоев в Onion-конвейер.
+* **`api.use(...middlewares)`** – Пользовательские middleware после хуков и телеметрии, но **до** polling, concurrency, кэша и сети. Вызываются и на cache hit. **`api.prepend(...middlewares)`** – самый внешний слой, до хуков; используйте его, если onRequest-хук должен видеть изменения middleware (например, Authorization).
 * **`api.invalidate(patternOrOptions)`** – Ручной сброс SWR-кэша по тегам, строке или регулярному выражению.
 * **`api.revalidate(pattern, options)`** – Принудительный фоновый перезапрос и обновление данных в кэше.
 
@@ -296,6 +296,7 @@ const profile = await client.api.v1.users.profile.get();
 * При использовании `onUploadProgress` или `onDownloadProgress` запрос автоматически выполняется через `XMLHttpRequest` вместо `fetch`.
 * Для работы кэша и дедупликации по умолчанию учитываются заголовки `authorization`, `cookie`, `x-api-key`, `accept-language`. Это можно изменить глобально через `includeHeaders` при создании экземпляра. Явный `includeHeaders: []` отключает привязку к заголовкам — используйте его осознанно: в SSR/мультипользовательском окружении это может привести к выдаче чужих данных из общего кэша.
 * `staleWhileRevalidate` при включённом `cache: 'memory'` возвращает устаревшие данные и одновременно обновляет кэш в фоне.
+* `timeout` покрывает всё время запроса, включая ожидание в очереди `concurrency`.
 * Батчинг требует, чтобы сервер умел обрабатывать составные запросы и возвращал массив результатов в том же порядке, что и исходные запросы.
 
 ## 📄 Лицензия

@@ -24,11 +24,13 @@ import { defaultMiddleware } from './defaultMiddleware';
 import { mergeHeaders } from '../utils/helpers';
 import { isSafeMethod } from '../utils/helpers';
 import { keyMatchesMethod } from '../utils/keyBuilder';
+import { toAbortError, throwIfAborted } from '../utils/abort';
 
 export class SafeFetch {
   private pipeline: Pipeline;
   private hooksManager: HooksManager;
   private _instance: SafeFetchInstance;
+  private userInsertIndex = 0;
 
   public defaults: Partial<FetchOptions>;
   public cache: MemoryCache;
@@ -48,7 +50,10 @@ export class SafeFetch {
     this.hooksManager = new HooksManager();
 
     this.pipeline = new Pipeline();
-    this.pipeline.use(...this.hooksManager.createMiddleware());
+    const hookMiddlewares = this.hooksManager.createMiddleware();
+    this.pipeline.use(...hookMiddlewares);
+    // hooks -> telemetry -> [user middleware] -> polling -> ...
+    this.userInsertIndex = hookMiddlewares.length + 1;
     this.pipeline.use(...defaultMiddleware(this));
 
     // Создаём callable обёртку
@@ -106,9 +111,13 @@ export class SafeFetch {
     while (true) {
       const mergedOptions = this.mergeOptions(this.defaults, options);
       const ctx = new RequestContextImpl(url, mergedOptions);
+      const removeExternalAbort = this.bindExternalSignal(ctx, mergedOptions.signal);
 
       try {
         await this.pipeline.run(ctx);
+        // Кэш/дедупликация могут вернуть ответ без ResponseMiddleware,
+        // поэтому отмену проверяем ещё раз на публичной границе.
+        throwIfAborted(ctx);
         if (ctx.error) throw ctx.error;
         return ctx.data as T;
       } catch (err) {
@@ -118,16 +127,45 @@ export class SafeFetch {
         const delay = getDelay(attempt);
         if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
         // продолжаем цикл – новая попытка с новым контекстом
+      } finally {
+        removeExternalAbort?.();
       }
     }
   }
+
+  /**
+   * Пробрасывает внешний AbortSignal в контекст запроса.
+   * Возвращает функцию очистки слушателя для текущей попытки.
+   */
+  private bindExternalSignal(
+    ctx: RequestContextImpl,
+    externalSignal?: AbortSignal | null
+  ): (() => void) | undefined {
+    if (!externalSignal) return undefined;
+
+    if (externalSignal.aborted) {
+      throw toAbortError(externalSignal.reason, ctx.request);
+    }
+
+    const onAbort = () => {
+      if (!ctx.controller.signal.aborted) {
+        ctx.controller.abort(externalSignal.reason);
+      }
+    };
+
+    externalSignal.addEventListener('abort', onAbort, { once: true });
+    return () => externalSignal.removeEventListener('abort', onAbort);
+  }
+
   use(...middlewares: Middleware[]): SafeFetchInstance {
-    this.pipeline.use(...middlewares);
+    this.pipeline.insertAt(this.userInsertIndex, ...middlewares);
+    this.userInsertIndex += middlewares.length;
     return this._instance;
   }
 
   prepend(...middlewares: Middleware[]): SafeFetchInstance {
     this.pipeline.prepend(...middlewares);
+    this.userInsertIndex += middlewares.length;
     return this._instance;
   }
 

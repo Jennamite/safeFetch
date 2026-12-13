@@ -20,6 +20,14 @@ export class Pipeline {
     }
 
     /**
+     * Вставляет middleware по указанному индексу.
+     */
+    insertAt(index: number, ...middlewares: Middleware[]): this {
+        this.middlewares.splice(index, 0, ...middlewares);
+        return this;
+    }
+
+    /**
      * Вставляет middleware после указанного.
      * @param target - middleware, после которого вставить (по ссылке)
      */

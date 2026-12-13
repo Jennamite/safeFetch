@@ -2,6 +2,8 @@ import type { Middleware, RequestContext } from '../types';
 import { DedupeManager } from './DedupeManager';
 import { buildCacheKey } from '../utils/keyBuilder';
 import { isSafeMethod } from '../utils/helpers';
+import { abortedPromise } from '../utils/signals';
+import { toAbortError } from '../utils/abort';
 import { SafeFetchError } from '../errors';
 
 export function dedupeMiddleware(manager: DedupeManager): Middleware {
@@ -27,20 +29,32 @@ export function dedupeMiddleware(manager: DedupeManager): Middleware {
 
     const existing = manager.get(key);
     if (existing) {
+      // Follower должен уметь отмениться, не дожидаясь лидера.
+      const abort = abortedPromise(ctx.controller.signal);
+
       try {
         // Ожидаем выполнение оригинального запроса
-        const result = await existing;
+        const result = await Promise.race([existing, abort.promise]);
         ctx.data = result.data;
         ctx.response = result.response;
         ctx.metadata.dedupeHit = true;
         return;
       } catch (err) {
+        let error = err;
+
+        // Причина отмены может быть DOMException/symbol — приводим к SafeFetchError.
+        if (!(error instanceof SafeFetchError) && ctx.controller.signal.aborted) {
+          error = toAbortError(ctx.controller.signal.reason, ctx.request);
+        }
+
         // 🔥 ИСПРАВЛЕНИЕ: Если оригинальный запрос упал, мы бережно перехватываем ошибку,
         // фиксируем её в контексте текущего запроса, чтобы отработали хуки onError, и пробрасываем выше.
-        if (err instanceof SafeFetchError || (err && (err as any).name === 'SafeFetchError')) {
-          ctx.error = err as any;
+        if (error instanceof SafeFetchError || (error && (error as any).name === 'SafeFetchError')) {
+          ctx.error = error as any;
         }
-        throw err;
+        throw error;
+      } finally {
+        abort.cleanup();
       }
     }
 

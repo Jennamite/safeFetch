@@ -1,3 +1,5 @@
+import { toAbortError } from '../utils/abort';
+
 interface QueueItem {
   resolve: () => void;
   reject: (reason?: any) => void;
@@ -34,14 +36,14 @@ export class ConcurrencyController {
 
       if (signal) {
         if (signal.aborted) {
-          reject(signal.reason);
+          reject(toAbortError(signal.reason));
           return;
         }
 
         item.signal = signal;
         const onAbort = () => {
           this.removeFromQueue(key, item);
-          reject(signal.reason);
+          reject(toAbortError(signal.reason));
         };
 
         signal.addEventListener('abort', onAbort, { once: true });
@@ -63,11 +65,12 @@ export class ConcurrencyController {
    * Принимает токен запроса, гарантируя атомарность счетчиков.
    */
   release(key: string, token?: any): void {
-    // 🔥 ИСПРАВЛЕНИЕ: Если передан токен и этот запрос никогда не был активным
-    // (например, его отменили еще на стадии ожидания в очереди) — мы НИЧЕГО не уменьшаем!
-    if (token && !this.requestState.get(token)) {
-      return;
-    }
+    // Запрос, который так и не получил слот (например, был отменён в очереди),
+    // не должен уменьшать счётчик активных слотов.
+    if (!token) return;
+    if (!this.requestState.get(token)) return;
+
+    this.requestState.delete(token);
 
     const current = this.active.get(key);
     if (current === undefined || current <= 0) return;

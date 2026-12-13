@@ -18,23 +18,26 @@ export function defaultMiddleware(instance: SafeFetch): Middleware[] {
     telemetryMiddleware(instance.telemetry),
     pollingMiddleware(instance),
     mutationInvalidationMiddleware(instance.cache),
+
+    // 2. Таймаут должен покрывать в том числе ожидание в очереди concurrency,
+    // поэтому он стоит выше слоя конкурентности.
+    timeoutMiddleware(),
     concurrencyMiddleware(instance.concurrencyController),
 
-    // 2. Инфраструктурные слои подготовки данных (Таймауты вешаются до сборки тела)
-    timeoutMiddleware(),
+    // 3. Инфраструктурные слои подготовки данных
     queryMiddleware(),
     bodyMiddleware(),
 
-    // 3. Оптимизационные слои (Дедупликация должна стоять ВЫШЕ кэша, чтобы перехватывать параллельные запросы)
+    // 4. Оптимизационные слои (Дедупликация должна стоять ВЫШЕ кэша, чтобы перехватывать параллельные запросы)
     dedupeMiddleware(instance.dedupeManager),
     batchMiddleware(instance.batchProcessor, instance),
     cacheMiddleware(instance.cache, instance),
 
-    // 4. Слой обработки ответов (Парсит JSON/текст ошибок и валидирует статус-коды)
+    // 5. Слой обработки ответов (Парсит JSON/текст ошибок и валидирует статус-коды)
     // Обязан стоять ВЫШЕ исполнителя запросов, чтобы обернуть его в свой try/catch!
     responseMiddleware(),
 
-    // 5. Исполнитель (Конечная точка пайплайна, дальше которой прохода по цепочке next() нет)
+    // 6. Исполнитель (Конечная точка пайплайна, дальше которой прохода по цепочке next() нет)
     fetchMiddleware(),
   ];
 }

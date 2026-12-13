@@ -1,5 +1,6 @@
 import type { Middleware, FetchOptions } from '../types';
 import { SafeFetchError } from '../errors';
+import { throwIfAborted } from '../utils/abort';
 
 export function responseMiddleware(): Middleware {
   return async (ctx, next) => {
@@ -36,18 +37,8 @@ export function responseMiddleware(): Middleware {
     }
 
     const response = ctx.response;
-    const signal = ctx.controller?.signal;
 
-    const throwIfAborted = () => {
-      if (signal?.aborted) {
-        throw new SafeFetchError('Request aborted', {
-          isAbort: true,
-          request: ctx.request,
-        });
-      }
-    };
-
-    throwIfAborted();
+    throwIfAborted(ctx);
 
     // Эта проверка сработает только если FetchMiddleware почему-то пропустил плохой статус
     if (!validateStatus(response.status)) {
@@ -97,7 +88,7 @@ export function responseMiddleware(): Middleware {
         errorBody = 'Unable to read error body';
       }
 
-      throwIfAborted();
+      throwIfAborted(ctx);
 
       throw new SafeFetchError(errorMessage, {
         status: response.status,

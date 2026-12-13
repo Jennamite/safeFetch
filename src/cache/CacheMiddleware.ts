@@ -3,6 +3,7 @@ import type { SafeFetch } from '../core/SafeFetch';
 import { MemoryCache } from './MemoryCache';
 import { buildCacheKey } from '../utils/keyBuilder';
 import { isSafeMethod } from '../utils/helpers';
+import { throwIfAborted } from '../utils/abort';
 
 export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middleware {
   return async (ctx, next) => {
@@ -86,6 +87,7 @@ export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middle
         ctx.response = createCachedResponse(staleEntry);
         ctx.metadata.cacheHit = true;
         ctx.metadata.stale = true;
+        throwIfAborted(ctx);
         return;
       }
     }
@@ -97,6 +99,7 @@ export function cacheMiddleware(cache: MemoryCache, instance: SafeFetch): Middle
         ctx.data = cached.data;
         ctx.response = createCachedResponse(cached);
         ctx.metadata.cacheHit = true;
+        throwIfAborted(ctx);
         return;
       }
     }
