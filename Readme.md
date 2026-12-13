@@ -263,7 +263,7 @@ const profile = await client.api.v1.users.profile.get();
 ## 🛠️ API
 
 * **`createSafeFetch(defaultOptions?)`** – Создаёт новый изолированный экземпляр `safeFetch` с глобальными настройками по умолчанию.
-* **`safeFetch(url, options?)`** – Основной callable-экземпляр по умолчанию. Выполняет запрос, возвращает `Promise<T>` (или `Promise<FetchResult<T>>` при выставленном флаге `returnMeta: true`).
+* **`safeFetch(url, options?)`** – Основной callable-экземпляр по умолчанию. Без `returnMeta` возвращает `Promise<T>`, с `returnMeta: true` — `Promise<FetchResult<T>>` (типы различаются overload'ами).
 * **`api.use(...middlewares)`** / **`api.prepend(...middlewares)`** – Регистрация пользовательских слоев в Onion-конвейер.
 * **`api.invalidate(patternOrOptions)`** – Ручной сброс SWR-кэша по тегам, строке или регулярному выражению.
 * **`api.revalidate(pattern, options)`** – Принудительный фоновый перезапрос и обновление данных в кэше.

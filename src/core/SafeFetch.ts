@@ -10,6 +10,8 @@ import type {
   OnResponseHook,
   OnErrorHook,
   TelemetryEvent,
+  RequestOptions,
+  MetaRequestOptions,
 } from '../types';
 import { SafeFetchError } from '../errors';
 import { MemoryCache } from '../cache/MemoryCache';
@@ -76,6 +78,9 @@ export class SafeFetch {
     this._instance = fetcher as SafeFetchInstance;
   }
 
+  async request<T = any>(url: string, options?: RequestOptions): Promise<T>;
+  async request<T = any>(url: string, options: MetaRequestOptions): Promise<FetchResult<T>>;
+  async request<T = any>(url: string, options?: FetchOptions): Promise<T | FetchResult<T>>;
   async request<T = any>(url: string, options: FetchOptions = {}): Promise<T | FetchResult<T>> {
     if (!options.method) options.method = 'GET';
     const retries = options.retry ?? 0;
@@ -131,20 +136,20 @@ export class SafeFetch {
     return this._instance;
   }
 
-  get = <T>(url: string, options?: Omit<FetchOptions, 'method' | 'body'>) =>
-    this.request<T>(url, { ...options, method: 'GET' });
+  get: SafeFetchInstance['get'] = (url, options) =>
+    this.request(url, { ...options, method: 'GET' });
 
-  post = <T>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>) =>
-    this.request<T>(url, { ...options, method: 'POST', body });
+  post: SafeFetchInstance['post'] = (url, body, options) =>
+    this.request(url, { ...options, method: 'POST', body });
 
-  put = <T>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>) =>
-    this.request<T>(url, { ...options, method: 'PUT', body });
+  put: SafeFetchInstance['put'] = (url, body, options) =>
+    this.request(url, { ...options, method: 'PUT', body });
 
-  patch = <T>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>) =>
-    this.request<T>(url, { ...options, method: 'PATCH', body });
+  patch: SafeFetchInstance['patch'] = (url, body, options) =>
+    this.request(url, { ...options, method: 'PATCH', body });
 
-  del = <T>(url: string, options?: Omit<FetchOptions, 'method' | 'body'>) =>
-    this.request<T>(url, { ...options, method: 'DELETE' });
+  del: SafeFetchInstance['del'] = (url, options) =>
+    this.request(url, { ...options, method: 'DELETE' });
 
   raw = (url: string, options?: Omit<FetchOptions, 'raw'>): Promise<Response> =>
     this.request<Response>(url, { ...options, raw: true, returnMeta: false }) as Promise<Response>;

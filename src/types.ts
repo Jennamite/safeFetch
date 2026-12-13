@@ -7,7 +7,13 @@ export type RequestMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
  * Основные опции запроса.
  * Расширяет стандартный RequestInit, добавляя специфичные для библиотеки поля.
  */
-export interface FetchOptions extends Omit<RequestInit, 'cache'> {
+export interface FetchOptions extends Omit<RequestInit, 'cache' | 'body'> {
+  /**
+   * Тело запроса. Объекты сериализуются в JSON в BodyMiddleware.
+   * Намеренно `any`, чтобы можно было передавать plain-object без приведения
+   * к BodyInit. Ограничение BodyInit остаётся только у нативного RequestInit.
+   */
+  body?: any;
   /**
    * Кастомная реализация fetch.
    * По умолчанию используется глобальный fetch или node-fetch.
@@ -136,15 +142,59 @@ export interface Plugin<TOptions = any> {
 }
 
 /**
- * Интерфейс экземпляра safeFetch, возвращаемого createSafeFetch
+ * Опции запроса без флага returnMeta.
+ * Используется в overload'ах, чтобы TS мог точно определить тип результата.
+ */
+export type FetchOptionsWithoutMeta = Omit<FetchOptions, 'returnMeta'>;
+
+/** Опции, при которых возвращается только data. */
+export type RequestOptions = FetchOptionsWithoutMeta & { returnMeta?: false };
+
+/** Опции, при которых возвращается FetchResult<T>. */
+export type MetaRequestOptions = FetchOptionsWithoutMeta & { returnMeta: true };
+
+/**
+ * Интерфейс экземпляра safeFetch, возвращаемого createSafeFetch.
+ *
+ * Перегрузки важны: без литерала returnMeta возвращается Promise<T>,
+ * с `returnMeta: true` — Promise<FetchResult<T>>, а для динамических
+ * FetchOptions остаётся честный union.
  */
 export interface SafeFetchInstance {
-  <T = any>(url: string, options?: FetchOptions): Promise<T | FetchResult<T>>;
-  get: <T = any>(url: string, options?: Omit<FetchOptions, 'method' | 'body'>) => Promise<T | FetchResult<T>>;
-  post: <T = any>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>) => Promise<T | FetchResult<T>>;
-  put: <T = any>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>) => Promise<T | FetchResult<T>>;
-  patch: <T = any>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>) => Promise<T | FetchResult<T>>;
-  del: <T = any>(url: string, options?: Omit<FetchOptions, 'method' | 'body'>) => Promise<T | FetchResult<T>>;
+  <T = any>(url: string, options?: RequestOptions): Promise<T>;
+  <T = any>(url: string, options: MetaRequestOptions): Promise<FetchResult<T>>;
+  <T = any>(url: string, options: FetchOptions): Promise<T | FetchResult<T>>;
+
+  get: {
+    <T = any>(url: string, options?: Omit<RequestOptions, 'method' | 'body'>): Promise<T>;
+    <T = any>(url: string, options: Omit<MetaRequestOptions, 'method' | 'body'>): Promise<FetchResult<T>>;
+    <T = any>(url: string, options?: Omit<FetchOptions, 'method' | 'body'>): Promise<T | FetchResult<T>>;
+  };
+
+  post: {
+    <T = any>(url: string, body?: any, options?: Omit<RequestOptions, 'method'>): Promise<T>;
+    <T = any>(url: string, body: any, options: Omit<MetaRequestOptions, 'method'>): Promise<FetchResult<T>>;
+    <T = any>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>): Promise<T | FetchResult<T>>;
+  };
+
+  put: {
+    <T = any>(url: string, body?: any, options?: Omit<RequestOptions, 'method'>): Promise<T>;
+    <T = any>(url: string, body: any, options: Omit<MetaRequestOptions, 'method'>): Promise<FetchResult<T>>;
+    <T = any>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>): Promise<T | FetchResult<T>>;
+  };
+
+  patch: {
+    <T = any>(url: string, body?: any, options?: Omit<RequestOptions, 'method'>): Promise<T>;
+    <T = any>(url: string, body: any, options: Omit<MetaRequestOptions, 'method'>): Promise<FetchResult<T>>;
+    <T = any>(url: string, body?: any, options?: Omit<FetchOptions, 'method'>): Promise<T | FetchResult<T>>;
+  };
+
+  del: {
+    <T = any>(url: string, options?: Omit<RequestOptions, 'method' | 'body'>): Promise<T>;
+    <T = any>(url: string, options: Omit<MetaRequestOptions, 'method' | 'body'>): Promise<FetchResult<T>>;
+    <T = any>(url: string, options?: Omit<FetchOptions, 'method' | 'body'>): Promise<T | FetchResult<T>>;
+  };
+
   raw: (url: string, options?: Omit<FetchOptions, 'raw'>) => Promise<Response>;
 
   use: (...middlewares: Middleware[]) => SafeFetchInstance;
