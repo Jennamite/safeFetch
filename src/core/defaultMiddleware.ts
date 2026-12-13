@@ -28,13 +28,14 @@ export function defaultMiddleware(instance: SafeFetch): Middleware[] {
     queryMiddleware(),
     bodyMiddleware(),
 
-    // 4. Оптимизационные слои (Дедупликация должна стоять ВЫШЕ кэша, чтобы перехватывать параллельные запросы)
+    // 4. Финализация ответа (parse/raw/returnMeta/validateStatus).
+    // Стоит выше dedupe, batch и cache, чтобы каждый запрос финализировался
+    // по своим опциям, а общие слои работали с сырым Response.
+    responseMiddleware(),
+
+    // 5. Оптимизационные слои
     dedupeMiddleware(instance.dedupeManager),
     batchMiddleware(instance.batchProcessor, instance),
-
-    // 5. Финализация ответа (parse/raw/returnMeta/validateStatus).
-    // Стоит выше кэша, чтобы кэш хранил сырой Response, а не зависящий от опций ctx.data.
-    responseMiddleware(),
 
     // 6. Кэш хранит сырое тело и отдаёт новый Response на каждый хит
     cacheMiddleware(instance.cache, instance),

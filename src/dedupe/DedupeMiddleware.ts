@@ -35,8 +35,10 @@ export function dedupeMiddleware(manager: DedupeManager): Middleware {
       try {
         // Ожидаем выполнение оригинального запроса
         const result = await Promise.race([existing, abort.promise]);
+        // Каждый follower финализируется отдельно: response выше dedupe
+        // применит свои parse/raw/returnMeta к собственной копии ответа.
+        ctx.response = result.response?.clone();
         ctx.data = result.data;
-        ctx.response = result.response;
         ctx.metadata.dedupeHit = true;
         return;
       } catch (err) {
@@ -47,8 +49,8 @@ export function dedupeMiddleware(manager: DedupeManager): Middleware {
           error = toAbortError(ctx.controller.signal.reason, ctx.request);
         }
 
-        // 🔥 ИСПРАВЛЕНИЕ: Если оригинальный запрос упал, мы бережно перехватываем ошибку,
-        // фиксируем её в контексте текущего запроса, чтобы отработали хуки onError, и пробрасываем выше.
+        // Если оригинальный запрос упал, фиксируем ошибку в контексте,
+        // чтобы отработали хуки onError, и пробрасываем выше.
         if (error instanceof SafeFetchError || (error && (error as any).name === 'SafeFetchError')) {
           ctx.error = error as any;
         }
@@ -58,11 +60,14 @@ export function dedupeMiddleware(manager: DedupeManager): Middleware {
       }
     }
 
-    // Создаем промис для дедупликации текущего запроса
+    // Создаем промис для дедупликации текущего запроса.
+    // Клон делаем до того, как внешний response-middleware прочитает тело лидера.
     const promise = (async () => {
       await next();
-      // Если во время выполнения next() возникла ошибка, промис упадет, что правильно
-      return { data: ctx.data, response: ctx.response };
+      return {
+        data: ctx.data,
+        response: ctx.response?.clone(),
+      };
     })();
 
     manager.set(key, promise);

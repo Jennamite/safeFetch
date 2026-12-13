@@ -36,11 +36,9 @@ export function batchMiddleware(processor: BatchProcessor, instance: SafeFetch):
     // Отправляем запрос в процессор пакетов и ждём индивидуального результата для этого контекста
     const result = await processor.add(key, ctx, instance);
 
-    // Записываем распарсенные данные дочернего ответа
-    ctx.data = result;
-
-    // 🔥 ИСПРАВЛЕНИЕ: Воссоздаем полноценный объект Response, чтобы не ломать ResponseMiddleware и кэш!
-    // Сериализуем данные обратно в строку, если это объект, имитируя тело ответа от сервера
+    // Не финализируем данные здесь: response-middleware выше применит
+    // parse/raw/returnMeta так же, как для обычного сетевого ответа.
+    // Воссоздаём полноценный Response с JSON-телом.
     const responseBody = typeof result === 'object' && result !== null
       ? JSON.stringify(result)
       : String(result ?? '');

@@ -127,6 +127,41 @@ describe('raw response cache', () => {
     expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('supports blob parsing on a cache hit', async () => {
+    mockFetch.mockResolvedValueOnce(
+      new Response('blob body', { status: 200, headers: { 'Content-Type': 'text/plain' } })
+    );
+
+    const api = createSafeFetch({ baseUrl: BASE_URL, cache: 'memory' });
+
+    const first = await api.get<Blob>('/blob', { parse: 'blob' });
+    const second = await api.get<Blob>('/blob', { parse: 'blob' });
+
+    await expect(first.text()).resolves.toBe('blob body');
+    await expect(second.text()).resolves.toBe('blob body');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('revalidates a cached request using sanitized original options', async () => {
+    mockFetch
+      .mockResolvedValueOnce(jsonResponse({ value: 1 }))
+      .mockResolvedValueOnce(jsonResponse({ value: 2 }));
+
+    const api = createSafeFetch({
+      baseUrl: BASE_URL,
+      cache: 'memory',
+      headers: { Authorization: 'Bearer A' },
+    });
+
+    await expect(api.get('/item')).resolves.toEqual({ value: 1 });
+    await expect(api.get('/item')).resolves.toEqual({ value: 1 });
+
+    await api.revalidate('/item');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+
+    await expect(api.get('/item')).resolves.toEqual({ value: 2 });
+  });
+
   it('handles 204 responses without body', async () => {
     mockFetch.mockResolvedValueOnce(new Response(null, { status: 204, statusText: 'No Content' }));
 

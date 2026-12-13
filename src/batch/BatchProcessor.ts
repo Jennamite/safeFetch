@@ -115,6 +115,10 @@ export class BatchProcessor {
         method: 'POST',
         body: JSON.stringify(batchBody),
         batch: false,
+        // Внутренний запрос всегда должен вернуть данные, а не envelope/Response.
+        returnMeta: false,
+        raw: false,
+        parse: 'json',
         context: {
           ...batchOptions.context,
           __batchKey: key,
