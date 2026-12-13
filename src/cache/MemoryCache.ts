@@ -1,4 +1,5 @@
 import type { CacheEntrySerialized, FetchOptions } from '../types';
+import { keyMatchesMethod } from '../utils/keyBuilder';
 
 interface CacheEntry {
   data: any;
@@ -100,7 +101,7 @@ export class MemoryCache {
       else if (pattern instanceof RegExp) match = pattern.test(key);
       else match = key.includes(pattern);
 
-      if (method && !key.startsWith(`${method.toUpperCase()}:`)) match = false;
+      if (!keyMatchesMethod(key, method)) match = false;
       if (match) this.delete(key);
     }
   }

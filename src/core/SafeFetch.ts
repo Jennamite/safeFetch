@@ -23,7 +23,7 @@ import { HooksManager } from '../hooks/HooksManager';
 import { defaultMiddleware } from './defaultMiddleware';
 import { mergeHeaders } from '../utils/helpers';
 import { isSafeMethod } from '../utils/helpers';
-import { parseCacheKey } from '../utils/keyBuilder';
+import { keyMatchesMethod } from '../utils/keyBuilder';
 
 export class SafeFetch {
   private pipeline: Pipeline;
@@ -173,23 +173,42 @@ export class SafeFetch {
     }
 
     const { tags, method } = opts || {};
-    if (tags && tags.length) {
-      this.cache.invalidateByTags(tags);
-    } else if (pattern !== undefined) {
-      this.cache.invalidateByPattern(pattern, method); // Оставляем так, работает через MemoryCache!
-    } else {
-      this.cache.clear();
+    const hasTags = opts !== undefined && Object.prototype.hasOwnProperty.call(opts, 'tags');
+
+    // Явный `tags` (даже пустой) означает инвалидацию только по тегам.
+    // Это не даёт `invalidate({ tags: [] })` неожиданно очистить весь кэш.
+    if (hasTags) {
+      if (tags && tags.length) {
+        this.cache.invalidateByTags(tags);
+      }
+      return;
     }
+
+    if (pattern !== undefined) {
+      this.cache.invalidateByPattern(pattern, method);
+      return;
+    }
+
+    // `invalidate({ method: 'GET' })` — очистка только выбранного метода.
+    if (method) {
+      this.cache.invalidateByPattern(() => true, method);
+      return;
+    }
+
+    this.cache.clear();
   }
 
   revalidate = async (pattern?: string | RegExp | ((key: string) => boolean), options?: { tags?: string[]; method?: string }) => {
     const keysToRevalidate: string[] = [];
     const { tags, method } = options || {};
+    const hasTags = options !== undefined && Object.prototype.hasOwnProperty.call(options, 'tags');
 
-    if (tags && tags.length) {
-      this.cache.forEach((key, entry) => {
-        if (entry.tags.some(t => tags!.includes(t))) keysToRevalidate.push(key);
-      });
+    if (hasTags) {
+      if (tags && tags.length) {
+        this.cache.forEach((key, entry) => {
+          if (entry.tags.some(t => tags!.includes(t))) keysToRevalidate.push(key);
+        });
+      }
     } else if (pattern !== undefined) {
       this.cache.forEach((key) => {
         let match = false;
@@ -197,13 +216,14 @@ export class SafeFetch {
         else if (pattern instanceof RegExp) match = pattern.test(key);
         else match = key.includes(pattern);
 
-        // 🔥 ВОТ ЗДЕСЬ ИСПРАВЛЕНО: ищем по нулевому байту (\x00), а не по двоеточию!
-        if (method && !key.startsWith(`${method.toUpperCase()}\x00`)) match = false;
+        if (!keyMatchesMethod(key, method)) match = false;
 
         if (match) keysToRevalidate.push(key);
       });
     } else {
-      this.cache.forEach((key) => keysToRevalidate.push(key));
+      this.cache.forEach((key, entry) => {
+        if (keyMatchesMethod(key, method)) keysToRevalidate.push(key);
+      });
     }
 
     const promises = keysToRevalidate.map(async (key) => {

@@ -6,11 +6,26 @@ export interface BuildKeyOptions {
   query?: Record<string, any> | undefined;
   body?: any;
   headers?: HeadersInit | undefined;
-  includeHeaders?: string[] | undefined;
+  includeHeaders?: readonly string[] | undefined;
 }
 
 // Используем единый безопасный разделитель для всей библиотеки
 export const CACHE_KEY_SEP = '\x00';
+
+/**
+ * Заголовки, которые по умолчанию участвуют в ключе кэша и дедупликации.
+ *
+ * Без этого два пользователя с разными токенами могли получить один и тот же
+ * закэшированный ответ. Явный `includeHeaders: []` отключает эту привязку.
+ */
+export const DEFAULT_INCLUDE_HEADERS = [
+  'authorization',
+  'cookie',
+  'x-api-key',
+  'accept-language',
+] as const;
+
+const RELATIVE_URL_BASE = 'http://safe-fetch.local';
 
 function normalizeHeaders(headers?: HeadersInit): Record<string, string> {
   if (!headers) return {};
@@ -44,6 +59,43 @@ function normalizeHeaders(headers?: HeadersInit): Record<string, string> {
   return obj;
 }
 
+/**
+ * Приводит URL к каноническому виду:
+ * - добавляет query-параметры из опций;
+ * - сортирует параметры, чтобы порядок не влиял на ключ;
+ * - отбрасывает hash;
+ * - для относительных URL оставляет только pathname + search.
+ */
+export function canonicalizeUrl(url: string, query?: Record<string, any>): string {
+  const hasProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(url);
+  const isProtocolRelative = url.startsWith('//');
+
+  try {
+    const parsed = new URL(
+      isProtocolRelative ? `https:${url}` : url,
+      hasProtocol || isProtocolRelative ? undefined : RELATIVE_URL_BASE
+    );
+
+    if (query) {
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined && value !== null) {
+          parsed.searchParams.set(key, String(value));
+        }
+      }
+    }
+
+    // Стабильный порядок параметров: `/x?b=2&a=1` и `/x?a=1&b=2` — один ресурс.
+    parsed.searchParams.sort();
+
+    if (hasProtocol) return parsed.toString();
+    if (isProtocolRelative) return `//${parsed.host}${parsed.pathname}${parsed.search}`;
+    return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    // На случай нестандартного URL оставляем строку как есть.
+    return url;
+  }
+}
+
 export function buildCacheKey(options: BuildKeyOptions): string {
   const {
     url,
@@ -51,12 +103,10 @@ export function buildCacheKey(options: BuildKeyOptions): string {
     query,
     body,
     headers,
-    // Если заголовки фильтрации не переданы явно, по умолчанию не привязываемся к ним,
-    // чтобы избежать неожиданного расхождения ключей при изменении окружения
-    includeHeaders = [],
+    includeHeaders = DEFAULT_INCLUDE_HEADERS,
   } = options;
 
-  const queryString = query ? stableStringify(filterUndefinedDeep(query)) : '';
+  const canonicalUrl = canonicalizeUrl(url, query);
 
   let bodyString = '';
   if (body != null) {
@@ -70,7 +120,7 @@ export function buildCacheKey(options: BuildKeyOptions): string {
   }
 
   let headerString = '';
-  if (headers && includeHeaders.length > 0) {
+  if (includeHeaders.length > 0) {
     const headerObj = normalizeHeaders(headers);
     const relevant: Record<string, string> = {};
 
@@ -86,11 +136,19 @@ export function buildCacheKey(options: BuildKeyOptions): string {
 
   return [
     method.toUpperCase(),
-    url,
-    queryString,
+    canonicalUrl,
     bodyString,
     headerString,
   ].join(CACHE_KEY_SEP);
+}
+
+/**
+ * Проверяет, что ключ принадлежит указанному HTTP-методу.
+ * Публично используется инвалидацией, чтобы не дублировать формат ключа.
+ */
+export function keyMatchesMethod(key: string, method?: string): boolean {
+  if (!method) return true;
+  return key.startsWith(`${method.toUpperCase()}${CACHE_KEY_SEP}`);
 }
 
 export function parseCacheKey(key: string): { method: string; url: string } {

@@ -29,7 +29,11 @@ export function stableStringify(obj: any, seen = new WeakSet()): string {
     return `{${keys.map(k => `${k}:${stableStringify(obj[k], seen)}`).join(',')}}`;
   }
 
-  // 🔥 ИСПРАВЛЕНИЕ: Оптимизация размера ключей для примитивов (избавляемся от лишних кавычек JSON)
+  // Типовые префиксы не дают `1` и `"1"` (а также `true` и `"true"`) схлопнуться в один ключ.
+  if (typeof obj === 'string') return `s:${JSON.stringify(obj)}`;
+  if (typeof obj === 'number') return `n:${Object.is(obj, -0) ? '-0' : String(obj)}`;
+  if (typeof obj === 'boolean') return `b:${obj}`;
+  if (typeof obj === 'bigint') return `i:${obj}`;
   return String(obj);
 }
 
