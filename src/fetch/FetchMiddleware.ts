@@ -3,6 +3,7 @@ import { SafeFetchError } from '../errors';
 import { combineSignals, abortedPromise } from '../utils/signals';
 import { xhrRequest } from '../xhr/xhrRequest';
 import { fetchAdapter } from '../utils/fetchAdapter';
+import { createHttpError } from '../core/finalize';
 
 export function fetchMiddleware(): Middleware {
   return async (ctx, next) => {
@@ -120,64 +121,7 @@ export function fetchMiddleware(): Middleware {
 
         const statusValid = validateStatus?.(response.status) ?? (response.status >= 200 && response.status < 300);
         if (!statusValid) {
-          let errorBodyString = '';
-          let errorBodyFinal: any = '';
-          // Базовый дженерик на случай, если бэк вообще ничего не прислал
-          let errorMessage = `HTTP ${response.status}: ${response.statusText || 'Bad Request'}`;
-
-          try {
-            const cloned = response.clone();
-            errorBodyString = await cloned.text();
-            errorBodyFinal = errorBodyString;
-
-            if (errorBodyString) {
-              try {
-                const parsed = JSON.parse(errorBodyString);
-                if (parsed) {
-                  errorBodyFinal = parsed;
-
-                  // 1. Если бэк вернул массив ошибок (часто бывает при валидации форм)
-                  if (Array.isArray(parsed) && parsed.length > 0) {
-                    const firstErr = parsed[0];
-                    errorMessage = firstErr?.message || firstErr?.error || errorMessage;
-                  }
-                  // 2. Если бэк вернул классический объект
-                  else if (typeof parsed === 'object') {
-                    const nestedError = parsed.error;
-
-                    // Сканируем все популярные ключи ошибок в индустрии по приоритету
-                    const possibleMessage =
-                      parsed.message ||
-                      (typeof nestedError === 'object' && nestedError !== null ? nestedError.message : null) ||
-                      parsed.detail ||
-                      parsed.error_description ||
-                      (typeof parsed.error === 'string' ? parsed.error : null) ||
-                      parsed.err;
-
-                    // Если нашли хоть какой-то вменяемый текст, берем его. 
-                    // Если это массив (например, в NestJS parsed.message бывает массивом), берем его первый элемент
-                    if (possibleMessage) {
-                      errorMessage = Array.isArray(possibleMessage) ? possibleMessage[0] : String(possibleMessage);
-                    }
-                  }
-                }
-              } catch {
-                // Тело не JSON (например, plain text) — errorMessage остается дефолтным, 
-                // но сам текст сохранится в errorBodyFinal и будет доступен через err.body
-              }
-            }
-          } catch {
-            errorBodyFinal = 'Unable to read error response body';
-          }
-
-          throw new SafeFetchError(errorMessage, {
-            status: response.status,
-            statusText: response.statusText || 'Bad Request',
-            response,
-            body: errorBodyFinal,
-            request,
-            isRetryable: response.status >= 500,
-          });
+          throw await createHttpError(response, request);
         }
 
         await next();
