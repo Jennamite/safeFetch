@@ -143,6 +143,18 @@ await api('/unstable-endpoint', {
 });
 ```
 
+По умолчанию ретраятся только безопасные методы (`GET`, `HEAD`, `OPTIONS`) при сетевых ошибках и `5xx`. Для `POST`/`PUT`/`DELETE` или для повтора таймаутов задайте `retryOn`:
+
+```typescript
+await api.post('/orders', body, {
+  retry: 2,
+  retryOn: (error, response, method) =>
+    method === 'POST' && (error.isTimeout || (response?.status ?? 0) >= 500),
+});
+```
+
+Текущий номер попытки доступен как `ctx.metadata.retryCount` (начиная с `0`) в хуках и телеметрии.
+
 ---
 
 ## 🧅 Архитектура Middleware (Onion Pattern)
@@ -277,8 +289,9 @@ const profile = await client.api.v1.users.profile.get();
 | `query` | `object` | – | Параметры строки запроса (добавляются к URL) |
 | `includeHeaders` | `string[]` | `['authorization', 'cookie', 'x-api-key', 'accept-language']` | Заголовки, которые участвуют в ключе кэша/дедупликации. Явный `[]` отключает привязку к заголовкам |
 | `timeout` | `number` | `10000` | Таймаут запроса в миллисекундах |
-| `retry` | `number` | `2` | Количество повторных попыток при ошибке |
-| `retryDelay` | `number \| (attempt) => number` | экспоненциальная | Задержка между попытками (мс или функция) |
+| `retry` | `number` | `2` у экспортируемого `safeFetch`, `0` у `createSafeFetch()` | Количество повторных попыток при ошибке |
+| `retryDelay` | `number \| (attempt) => number` | 1000 мс × 2^(attempt−1), максимум 30 с + jitter | Задержка между попытками (мс или функция) |
+| `retryOn` | `(error, response?, method?) => boolean` | – | Переопределяет условие повтора; позволяет ретраить POST и таймауты |
 | `cache` | `'memory' \| 'no-cache'` | `'no-cache'` | Режим кэширования ( `memory` – в памяти) |
 | `cacheTTL` | `number` | `300000` | Время жизни кэша в миллисекундах (5 минут) |
 | `staleWhileRevalidate` | `boolean` | `false` | Отдавать устаревший кэш и обновлять в фоне |

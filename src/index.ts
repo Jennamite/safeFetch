@@ -6,7 +6,7 @@ export { SafeFetchError } from './errors';
 export { SafeFetch, createSafeFetch } from './core/SafeFetch';
 
 // Экземпляр по умолчанию
-import { createSafeFetch } from './core/SafeFetch';
+import { createSafeFetch, defaultRetryDelay } from './core/SafeFetch';
 import type { SafeFetchInstance } from './types';
 
 /**
@@ -24,8 +24,8 @@ export const safeFetch: SafeFetchInstance = createSafeFetch({
   credentials: 'same-origin',
   timeout: 10000,
   retry: 2,
-  // Экспоненциальная задержка до 30 секунд
-  retryDelay: (attempt: number) => Math.min(1000 * Math.pow(2, attempt - 1), 30000),
+  // Экспоненциальная задержка до 30 секунд (+ jitter)
+  retryDelay: defaultRetryDelay,
   validateStatus: (status: number) => status >= 200 && status < 300,
   parse: 'auto',
   dedupe: true,

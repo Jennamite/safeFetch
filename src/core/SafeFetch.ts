@@ -26,6 +26,18 @@ import { isSafeMethod } from '../utils/helpers';
 import { keyMatchesMethod } from '../utils/keyBuilder';
 import { toAbortError, throwIfAborted } from '../utils/abort';
 
+const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
+const DEFAULT_RETRY_MAX_DELAY_MS = 30_000;
+
+export function defaultRetryDelay(attempt: number): number {
+  const exponential = Math.min(
+    DEFAULT_RETRY_BASE_DELAY_MS * Math.pow(2, attempt - 1),
+    DEFAULT_RETRY_MAX_DELAY_MS
+  );
+  // Небольшой jitter, чтобы пачка клиентов не ретраила синхронно.
+  return exponential + Math.random() * Math.min(100, exponential * 0.1);
+}
+
 export class SafeFetch {
   private pipeline: Pipeline;
   private hooksManager: HooksManager;
@@ -87,30 +99,91 @@ export class SafeFetch {
   async request<T = any>(url: string, options: MetaRequestOptions): Promise<FetchResult<T>>;
   async request<T = any>(url: string, options?: FetchOptions): Promise<T | FetchResult<T>>;
   async request<T = any>(url: string, options: FetchOptions = {}): Promise<T | FetchResult<T>> {
-    if (!options.method) options.method = 'GET';
-    const retries = options.retry ?? 0;
-    const retryDelay = options.retryDelay ?? 0;
+    const baseOptions = this.mergeOptions(this.defaults, options);
+    const method = (baseOptions.method ?? 'GET').toUpperCase();
+    baseOptions.method = method;
+
+    const retries = Math.max(0, Math.floor(baseOptions.retry ?? 0));
+    const retryDelay = baseOptions.retryDelay;
+    const retryOn = baseOptions.retryOn;
+
     let attempt = 0;
 
-    const getDelay = (attempt: number): number => {
-      if (typeof retryDelay === 'function') return retryDelay(attempt);
-      if (typeof retryDelay === 'number') {
-        return retryDelay * Math.pow(2, attempt - 1) + Math.random() * 50;
+    const getDelay = (retryAttempt: number): number => {
+      if (typeof retryDelay === 'function') {
+        const value = retryDelay(retryAttempt);
+        return Number.isFinite(value) ? Math.max(0, value) : 0;
       }
-      return 0;
+
+      if (typeof retryDelay === 'number') {
+        if (retryDelay <= 0) return 0;
+        const exponential = retryDelay * Math.pow(2, retryAttempt - 1);
+        return exponential + Math.random() * Math.min(50, exponential * 0.1);
+      }
+
+      return defaultRetryDelay(retryAttempt);
     };
 
-    const isRetryable = (err: SafeFetchError): boolean => {
-      // 🔥 НОВОЕ: первым делом проверяем isAbort
-      if (err.isAbort) return false;  // ← ЭТО НОВАЯ СТРОКА
+    const shouldRetry = (err: SafeFetchError): boolean => {
+      // Обычная отмена не ретраится никогда. Таймаут помечен отдельно,
+      // чтобы его можно было разрешить через retryOn.
+      if (err.isAbort && !err.isTimeout) return false;
 
-      if (!isSafeMethod(options.method)) return false;
-      return err.isRetryable ?? (err.status !== undefined && err.status >= 500);
+      if (retryOn) {
+        return retryOn(err, err.response, method);
+      }
+
+      if (err.isAbort) return false;
+      return isSafeMethod(method) && err.isRetryable;
+    };
+
+    const sleepBeforeRetry = async (delayMs: number): Promise<void> => {
+      const signal = baseOptions.signal;
+
+      if (signal?.aborted) throw toAbortError(signal.reason);
+      if (delayMs <= 0) return;
+
+      if (!signal) {
+        await new Promise(resolve => setTimeout(resolve, delayMs));
+        return;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+
+        const cleanup = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          signal.removeEventListener('abort', onAbort);
+        };
+
+        const onAbort = () => {
+          cleanup();
+          reject(toAbortError(signal.reason));
+        };
+
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+
+        timer = setTimeout(() => {
+          cleanup();
+          resolve();
+        }, delayMs);
+
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+
+      if (signal.aborted) throw toAbortError(signal.reason);
     };
 
     while (true) {
       const mergedOptions = this.mergeOptions(this.defaults, options);
+      mergedOptions.method = method;
+
       const ctx = new RequestContextImpl(url, mergedOptions);
+      ctx.metadata.retryCount = attempt;
+
       const removeExternalAbort = this.bindExternalSignal(ctx, mergedOptions.signal);
 
       try {
@@ -122,10 +195,10 @@ export class SafeFetch {
         return ctx.data as T;
       } catch (err) {
         if (!(err instanceof SafeFetchError)) throw err;
-        if (!isRetryable(err) || attempt >= retries) throw err;
+        if (attempt >= retries || !shouldRetry(err)) throw err;
+
         attempt++;
-        const delay = getDelay(attempt);
-        if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay));
+        await sleepBeforeRetry(getDelay(attempt));
         // продолжаем цикл – новая попытка с новым контекстом
       } finally {
         removeExternalAbort?.();

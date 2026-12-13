@@ -40,6 +40,7 @@ export function timeoutMiddleware(): Middleware {
       if (isOurTimeout) {
         const timeoutError = new SafeFetchError('Request timeout', {
           isAbort: true, // Таймаут технически является отменой операции
+          isTimeout: true,
           request: ctx.request
         });
 

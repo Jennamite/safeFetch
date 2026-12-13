@@ -5,6 +5,7 @@ export class SafeFetchError extends Error {
   public readonly body: any;
   public readonly request: Request | undefined;
   public readonly isAbort: boolean;
+  public readonly isTimeout: boolean;
   public readonly isRetryable: boolean;
 
   constructor(
@@ -17,6 +18,7 @@ export class SafeFetchError extends Error {
       body?: any; // any уже покрывает undefined
       request?: Request | undefined;
       isAbort?: boolean | undefined;
+      isTimeout?: boolean | undefined;
       isRetryable?: boolean | undefined;
     } = {}
   ) {
@@ -40,6 +42,7 @@ export class SafeFetchError extends Error {
     this.request = options.request;
     
     this.isAbort = options.isAbort ?? false;
+    this.isTimeout = options.isTimeout ?? false;
     this.isRetryable = options.isRetryable ?? false;
 
     if (Error.captureStackTrace) {
