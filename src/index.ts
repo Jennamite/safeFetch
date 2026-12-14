@@ -39,6 +39,3 @@ export default safeFetch;
 
 // Утилиты для клиента
 export { createClient } from './client/createClient';
-
-// Плагины
-export type { Plugin } from './plugins/Plugin';

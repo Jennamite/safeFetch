@@ -22,14 +22,15 @@ export class Telemetry {
   }
 
   /**
-   * Отправляет событие всем слушателям асинхронно (fire-and-forget).
+   * Отправляет событие всем слушателям без блокировки вызывающего кода.
+   *
+   * Реализация намеренно на микрозадачах: порядок request → response/error
+   * сохраняется, слушатели всё ещё не задерживают сетевой запрос, но
+   * макрозадачи (setTimeout) больше не держат процесс живым.
    */
   emit(event: TelemetryEvent): void {
     for (const listener of this.listeners) {
-      // 🔥 ИСПРАВЛЕНИЕ: Выносим запуск слушателей в макротаск (setTimeout), 
-      // чтобы операции телеметрии гарантированно не блокировали основной Event Loop
-      // выполнения сетевых запросов и не приводили к утечкам при зависании.
-      setTimeout(() => {
+      queueMicrotask(() => {
         try {
           const result = listener(event);
           if (result && typeof result.catch === 'function') {
@@ -40,7 +41,7 @@ export class Telemetry {
         } catch {
           // Игнорируем синхронные ошибки слушателей
         }
-      }, 0);
+      });
     }
   }
 }

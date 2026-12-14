@@ -1,4 +1,9 @@
 import type { SafeFetchError } from './errors';
+import type { Plugin } from './plugins/Plugin';
+
+// Единственная декларация Plugin живёт в plugins/Plugin.ts.
+// Реэкспорт сохраняет прежний публичный импорт из корня и из types.
+export type { Plugin } from './plugins/Plugin';
 
 // Базовые типы
 export type RequestMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -134,14 +139,6 @@ export type TelemetryEvent =
   | { type: 'request'; ctx: RequestContext }
   | { type: 'response'; ctx: RequestContext; duration: number }
   | { type: 'error'; ctx: RequestContext; error: SafeFetchError; duration: number };
-
-/**
- * Плагин для расширения функциональности
- */
-export interface Plugin<TOptions = any> {
-  name: string;
-  setup: (instance: SafeFetchInstance, options?: TOptions) => void | Promise<void>;
-}
 
 /**
  * Опции запроса без флага returnMeta.

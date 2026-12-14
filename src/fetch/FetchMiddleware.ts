@@ -1,6 +1,6 @@
 import type { Middleware, FetchOptions } from '../types';
-import { SafeFetchError } from '../errors';
-import { combineSignals, abortedPromise } from '../utils/signals';
+import { SafeFetchError, isSafeFetchError, toSafeFetchError } from '../errors';
+import { combineSignals } from '../utils/signals';
 import { xhrRequest } from '../xhr/xhrRequest';
 import { fetchAdapter } from '../utils/fetchAdapter';
 import { createHttpError } from '../core/finalize';
@@ -45,7 +45,13 @@ export function fetchMiddleware(): Middleware {
     if (finalSignal) requestInit.signal = finalSignal;
     if (credentials !== undefined) requestInit.credentials = credentials;
 
-    const request = new Request(ctx.url, requestInit);
+    const request = (() => {
+      try {
+        return new Request(ctx.url, requestInit);
+      } catch (err) {
+        throw toSafeFetchError(err);
+      }
+    })();
     ctx.request = request;
 
     const throwIfAborted = () => {
@@ -122,9 +128,9 @@ export function fetchMiddleware(): Middleware {
     } catch (err) {
       throwIfAborted();
 
-      // 🔥 ИСПРАВЛЕНИЕ: Если это уже готовая SafeFetchError с текстом от бэкенда, 
-      // просто пробрасываем её наверх, не оборачивая заново в дефолтный "Fetch error"!
-      if (err instanceof SafeFetchError || (err && (err as any).name === 'SafeFetchError')) {
+      // Если это уже готовая SafeFetchError с текстом от бэкенда,
+      // просто пробрасываем её наверх, не оборачивая заново.
+      if (isSafeFetchError(err)) {
         throw err;
       }
 
@@ -134,9 +140,9 @@ export function fetchMiddleware(): Middleware {
         error?.name === 'AbortError' ||
         (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError');
 
-      throw new SafeFetchError(error?.message || 'Fetch error', {
-        isAbort,
+      throw toSafeFetchError(err, {
         request,
+        isAbort,
         isRetryable: !isAbort,
       });
     } finally {

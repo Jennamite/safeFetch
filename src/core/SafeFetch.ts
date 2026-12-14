@@ -13,7 +13,7 @@ import type {
   RequestOptions,
   MetaRequestOptions,
 } from '../types';
-import { SafeFetchError } from '../errors';
+import { SafeFetchError, toSafeFetchError } from '../errors';
 import { MemoryCache } from '../cache/MemoryCache';
 import { DedupeManager } from '../dedupe/DedupeManager';
 import { ConcurrencyController } from '../concurrency/ConcurrencyController';
@@ -44,6 +44,7 @@ export class SafeFetch {
   private hooksManager: HooksManager;
   private _instance: SafeFetchInstance;
   private userInsertIndex = 0;
+  private pluginNames = new Set<string>();
 
   public defaults: Partial<FetchOptions>;
   public cache: MemoryCache;
@@ -195,8 +196,8 @@ export class SafeFetch {
         if (ctx.error) throw ctx.error;
         return ctx.data as T;
       } catch (err) {
-        if (!(err instanceof SafeFetchError)) throw err;
-        if (attempt >= retries || !shouldRetry(err)) throw err;
+        const safeError = toSafeFetchError(err, { request: ctx.request });
+        if (attempt >= retries || !shouldRetry(safeError)) throw safeError;
 
         attempt++;
         await sleepBeforeRetry(getDelay(attempt));
@@ -244,7 +245,26 @@ export class SafeFetch {
   }
 
   plugin<T>(plugin: Plugin<T>, options?: T): SafeFetchInstance {
-    plugin.setup(this._instance, options);
+    if (this.pluginNames.has(plugin.name)) {
+      throw new SafeFetchError(`Plugin "${plugin.name}" is already registered`);
+    }
+
+    this.pluginNames.add(plugin.name);
+
+    try {
+      plugin.setup(this._instance, options);
+    } catch (err) {
+      this.pluginNames.delete(plugin.name);
+      throw err;
+    }
+
+    if (plugin.onInit) {
+      // onInit асинхронный и не должен задерживать синхронный api.plugin().
+      void plugin.onInit(this._instance).catch(() => {
+        // Ошибки фоновой инициализации не ломают уже настроенный экземпляр.
+      });
+    }
+
     return this._instance;
   }
 
@@ -382,6 +402,9 @@ export class SafeFetch {
 
     if (defaults.maxCacheSize !== undefined) {
       this.cache.setMaxSize(defaults.maxCacheSize);
+    }
+    if ('batchMaxWaitMs' in defaults) {
+      this.batchProcessor.setMaxWaitMs(defaults.batchMaxWaitMs);
     }
     return this._instance;
   }

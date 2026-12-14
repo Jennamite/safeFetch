@@ -21,6 +21,10 @@ export class BatchProcessor {
     this.maxWaitMs = maxWaitMs ?? 0;
   }
 
+  setMaxWaitMs(maxWaitMs?: number): void {
+    this.maxWaitMs = maxWaitMs ?? 0;
+  }
+
   async add(key: string, ctx: RequestContext, instance: SafeFetch): Promise<any> {
     // Вспомогательная функция для настройки AbortSignal на элементе очереди
     const setupAbort = (item: BatchRequest, reject: (reason?: any) => void) => {

@@ -1,5 +1,5 @@
 import type { Middleware } from '../types';
-import { SafeFetchError } from '../errors';
+import { isSafeFetchError } from '../errors';
 import { finalizeResponse } from '../core/finalize';
 
 export function responseMiddleware(): Middleware {
@@ -12,8 +12,8 @@ export function responseMiddleware(): Middleware {
 
       await finalizeResponse(ctx);
     } catch (err) {
-      if (err instanceof SafeFetchError || (err && (err as any).name === 'SafeFetchError')) {
-        ctx.error = err as any;
+      if (isSafeFetchError(err)) {
+        ctx.error = err;
       }
       throw err;
     }

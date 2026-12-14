@@ -1,5 +1,5 @@
 import type { Middleware, OnRequestHook, OnResponseHook, OnErrorHook } from '../types';
-import { SafeFetchError } from '../errors';
+import { toSafeFetchError } from '../errors';
 
 export class HooksManager {
   private requestHooks: OnRequestHook[] = [];
@@ -31,13 +31,9 @@ export class HooksManager {
       try {
         await next();
       } catch (err) {
-        // Извлекаем ошибку: либо готовую из контекста, либо текущую, бережно приводя к SafeFetchError
-        const safeError = ctx.error ||
-          (err instanceof SafeFetchError || (err && (err as any).name === 'SafeFetchError')
-            ? (err as any)
-            : new SafeFetchError((err as Error)?.message || 'Unknown error'));
+        // Приводим любую ошибку к SafeFetchError и не теряем её в хуках.
+        const safeError = ctx.error ?? toSafeFetchError(err, { request: ctx.request });
 
-        // Передаем ошибку в контекст, если она там отсутствовала
         if (!ctx.error) {
           ctx.error = safeError;
         }
@@ -45,7 +41,7 @@ export class HooksManager {
         for (const hook of this.errorHooks) {
           await hook(ctx, safeError);
         }
-        throw err;
+        throw safeError;
       }
     };
 

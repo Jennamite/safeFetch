@@ -9,14 +9,11 @@ export function timeoutMiddleware(): Middleware {
       return;
     }
 
-    console.log('⏱️ timeoutMiddleware: set timeout', timeout);
-
     // Создаем уникальный маркер (символ), чтобы однозначно идентифицировать сработку НАШЕГО таймера
     const timeoutMarker = Symbol('TimeoutTriggered');
     let isTimeoutTriggered = false;
 
     const timeoutId = setTimeout(() => {
-      console.log('⏱️ timeout triggered');
       if (!ctx.controller.signal.aborted) {
         isTimeoutTriggered = true;
         // Передаем маркер в качестве причины отмены
@@ -27,8 +24,6 @@ export function timeoutMiddleware(): Middleware {
     try {
       await next();
     } catch (err) {
-      console.log('⏱️ timeoutMiddleware caught', err);
-
       const error = err as any;
 
       // 🔥 ИСПРАВЛЕНИЕ: Перехватываем таймаут ТОЛЬКО если сработал наш таймер

@@ -75,7 +75,6 @@ export class Pipeline {
             const middleware = this.middlewares[i];
 
             if (middleware) {
-                console.log(`Pipeline: calling middleware #${i}`);
                 // Передаем функцию next, которая жестко привязана к СЛЕДУЮЩЕМУ индексу (i + 1)
                 await middleware(ctx, () => dispatch(i + 1));
             }

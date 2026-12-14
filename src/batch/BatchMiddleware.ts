@@ -7,15 +7,11 @@ export function batchMiddleware(processor: BatchProcessor, instance: SafeFetch):
   return async (ctx, next) => {
     const { method, batch, batchKey, query, includeHeaders } = ctx.options;
 
-    console.log('batchMiddleware: method=', method, 'batch=', batch);
-
     // Пакетная группировка по умолчанию работает для POST-запросов (спецификация RPC/батчинга)
     if (method !== 'POST' || !batch) {
       await next();
       return;
     }
-
-    console.log('batchMiddleware: batching request');
 
     // 🔥 ИСПРАВЛЕНИЕ: Безопасное формирование объекта для exactOptionalPropertyTypes
     let key = batchKey;
