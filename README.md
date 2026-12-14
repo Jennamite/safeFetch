@@ -2,10 +2,14 @@
 
 > Легковесный, расширяемый и отказоустойчивый HTTP‑клиент на базе нативного Fetch с Onion-архитектурой middleware, встроенным SWR-кэшированием, дедупликацией, автоматическими повторами и RPC-батчингом.
 
-[![npm version](https://shields.io)](https://npmjs.com)
-[![License: MIT](https://shields.io)](https://opensource.org)
+[![npm version](https://img.shields.io/npm/v/@jennamite/safe-fetch.svg)](https://www.npmjs.com/package/@jennamite/safe-fetch)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 `safe-fetch` спроектирован как бескомпромиссная, безопасная и ультра-производительная альтернатива `axios` , `ky` и `ofetch` для сложных высоконагруженных SPA/SSR приложений. Вместо простых линейных хуков библиотека использует **Onion-архитектуру пайплайнов (как в Koa.js)**, позволяя полностью контролировать жизненный цикл запроса в рамках одного middleware.
+
+> **Версия 3.0.** Изменились типы `returnMeta`, порядок `api.use`, формат записей
+> кэша и семантика polling. Полный список изменений и шаги миграции — в
+> [CHANGELOG.md](CHANGELOG.md).
 
 ## ✨ Ключевые особенности
 
@@ -63,6 +67,11 @@ await safeFetch.del('/api/users/1');
 
 // Получение сырого инстанса ответа Response
 const response = await safeFetch.raw('/api/file.pdf');
+
+// Метаданные ответа без потери типа данных
+const { data: usersPage, status, headers } = await safeFetch.get<User[]>('/api/users', {
+  returnMeta: true,
+});
 ```
 
 ## ⚙️ Настройка кастомного клиента
@@ -230,6 +239,36 @@ api.onTelemetry((event) => {
 });
 ```
 
+### 🔌 Плагины
+
+Плагин получает экземпляр в синхронном `setup` и может добавлять middleware,
+настройки или методы. Необязательный `onInit` вызывается один раз для асинхронной
+инициализации (например, прогрева кэша).
+
+```typescript
+import type { Plugin } from '@jennamite/safe-fetch';
+
+const loggerPlugin: Plugin<{ prefix: string }> = {
+  name: 'logger',
+  setup(api, options) {
+    api.use(async (ctx, next) => {
+      const start = Date.now();
+      await next();
+      console.log(options?.prefix ?? '[api]', ctx.url, Date.now() - start);
+    });
+  },
+  onInit: async (api) => {
+    await api.get('/health');
+  },
+};
+
+api.plugin(loggerPlugin, { prefix: '[users]' });
+```
+
+Имя плагина уникально: повторная регистрация бросает `SafeFetchError`. Если
+`setup` выбросил исключение, имя освобождается и плагин можно зарегистрировать
+снова.
+
 ---
 
 ## 🛑 Отмена запросов и Обработка ошибок
@@ -303,6 +342,11 @@ const profile = await client.api.v1.users.profile.get();
 * **`createSafeFetch(defaultOptions?)`** – Создаёт новый изолированный экземпляр `safeFetch` с глобальными настройками по умолчанию.
 * **`safeFetch(url, options?)`** – Основной callable-экземпляр по умолчанию. Без `returnMeta` возвращает `Promise<T>`, с `returnMeta: true` — `Promise<FetchResult<T>>` (типы различаются overload'ами).
 * **`api.use(...middlewares)`** – Пользовательские middleware после хуков и телеметрии, но **до** polling, concurrency, кэша и сети. Вызываются и на cache hit. **`api.prepend(...middlewares)`** – самый внешний слой, до хуков; используйте его, если onRequest-хук должен видеть изменения middleware (например, Authorization).
+* **`api.plugin(plugin, options?)`** – Регистрирует плагин: синхронный `setup`, однократный `onInit`, уникальное `name`.
+* **`api.setDefaults(partialOptions)`** – Обновляет настройки по умолчанию без пересоздания pipeline; `batchMaxWaitMs` сразу применяется к батчеру.
+* **`api.onRequest(fn)` / `api.onResponse(fn)` / `api.onError(fn)`** – Хуки жизненного цикла; возвращают функцию отписки.
+* **`api.onTelemetry(fn)`** – Подписка на события `request`, `response` и `error`.
+* **`api.onCacheEvent(event, fn)`** – Подписка на `invalidate`, `set` и `delete` кэша.
 * **`api.invalidate(patternOrOptions)`** – Ручной сброс SWR-кэша по тегам, строке или регулярному выражению.
 * **`api.revalidate(pattern, options)`** – Принудительный фоновый перезапрос и обновление данных в кэше.
 * **`createClient(api, baseUrl?)`** – Рекурсивный REST-клиент. **`api.createClient(baseUrl?)`** устарел и оставлен как делегат для обратной совместимости.
@@ -316,7 +360,7 @@ const profile = await client.api.v1.users.profile.get();
 | `baseUrl` | `string` | – | Базовый URL (будет объединён с путём запроса) |
 | `query` | `object` | – | Параметры строки запроса (добавляются к URL) |
 | `includeHeaders` | `string[]` | `['authorization', 'cookie', 'x-api-key', 'accept-language']` | Заголовки, которые участвуют в ключе кэша/дедупликации. Явный `[]` отключает привязку к заголовкам |
-| `timeout` | `number` | `10000` | Таймаут запроса в миллисекундах |
+| `timeout` | `number` | `10000` у экспортируемого `safeFetch`; у `createSafeFetch()` — без таймаута | Таймаут запроса в миллисекундах |
 | `retry` | `number` | `2` у экспортируемого `safeFetch`, `0` у `createSafeFetch()` | Количество повторных попыток при ошибке |
 | `retryDelay` | `number \| (attempt) => number` | 1000 мс × 2^(attempt−1), максимум 30 с + jitter | Задержка между попытками (мс или функция) |
 | `retryOn` | `(error, response?, method?) => boolean` | – | Переопределяет условие повтора; позволяет ретраить POST и таймауты |
@@ -326,7 +370,9 @@ const profile = await client.api.v1.users.profile.get();
 | `tags` | `string[]` | – | Теги для инвалидации кэша |
 | `dedupe` | `boolean` | `true` | Дедупликация одинаковых GET/HEAD‑запросов |
 | `batch` | `boolean` | `false` | Объединять несколько POST‑запросов в один |
+| `batchMaxWaitMs` | `number` | `0` | Максимальное ожидание накопления batch-пакета |
 | `parse` | `'auto' \| 'json' \| 'text' \| 'blob' \| 'arrayBuffer'` | `'auto'` | Способ парсинга тела ответа |
+| `raw` | `boolean` | `false` | Вернуть `Response` вместо распарсенных данных |
 | `validateStatus` | `(status) => boolean` | `status >= 200 && status < 300` | Функция для проверки успешности ответа |
 | `onUploadProgress` | `(progress) => void` | – | Прогресс загрузки (работает только в браузере через XHR) |
 | `onDownloadProgress` | `(progress) => void` | – | Прогресс скачивания (только XHR) |
@@ -346,4 +392,4 @@ const profile = await client.api.v1.users.profile.get();
 
 ## 📄 Лицензия
 
-MIT © [Jenamite]
+MIT © [Jennamite](https://github.com/Jennamite). См. [LICENSE](LICENSE).
