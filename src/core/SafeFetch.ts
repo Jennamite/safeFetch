@@ -25,6 +25,7 @@ import { mergeHeaders } from '../utils/helpers';
 import { isSafeMethod } from '../utils/helpers';
 import { keyMatchesMethod } from '../utils/keyBuilder';
 import { toAbortError, throwIfAborted } from '../utils/abort';
+import { createClient as createRestClient } from '../client/createClient';
 
 const DEFAULT_RETRY_BASE_DELAY_MS = 1000;
 const DEFAULT_RETRY_MAX_DELAY_MS = 30_000;
@@ -363,38 +364,12 @@ export class SafeFetch {
   hydrateCache = (data: Record<string, any>) => this.cache.hydrate(data);
   serializeCache = () => this.cache.serialize();
 
-  createClient = <T extends Record<string, any>>(baseUrl?: string): T => {
-    const client: any = {};
-    const buildPath = (path: string) => (baseUrl ? `${baseUrl}${path.startsWith('/') ? path : `/${path}`}` : path);
-    const methods: Array<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'> = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-
-    const proxy = new Proxy(client, {
-      get: (target, prop: string) => {
-        if (target[prop]) return target[prop];
-        for (const method of methods) {
-          if (prop === method.toLowerCase()) {
-            return (path: string, data?: any, opts?: FetchOptions) => {
-              const options: FetchOptions = { ...opts, method };
-              if (data && (method === 'POST' || method === 'PUT' || method === 'PATCH')) options.body = data;
-              return this.request(buildPath(path), options);
-            };
-          }
-        }
-        if (typeof prop === 'string') {
-          return new Proxy(() => { }, {
-            get: (_, subProp: string) => {
-              return (path?: string, data?: any, opts?: FetchOptions) => {
-                const fullPath = `/${prop}${path ? `/${path}` : ''}`;
-                return this.request(buildPath(fullPath), { ...opts, method: subProp.toUpperCase() as any, body: data });
-              };
-            },
-          });
-        }
-        return undefined;
-      },
-    });
-    return proxy as T;
-  };
+  /**
+   * @deprecated Используйте экспортируемый `createClient(instance, baseUrl)`.
+   * Метод оставлен для обратной совместимости и делегирует в standalone-реализацию.
+   */
+  createClient = <T extends Record<string, any>>(baseUrl?: string): T =>
+    createRestClient<T>(this._instance, baseUrl);
 
 
   setDefaults(defaults: Partial<FetchOptions>): SafeFetchInstance {

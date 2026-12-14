@@ -218,6 +218,9 @@ export interface SafeFetchInstance {
   hydrateCache: (data: Record<string, any>) => void;
   serializeCache: () => Record<string, any>;
 
+  /**
+   * @deprecated Используйте экспортируемый `createClient(instance, baseUrl)`.
+   */
   createClient: <T extends Record<string, any>>(baseUrl?: string) => T;
 }
 

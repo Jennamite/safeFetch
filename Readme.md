@@ -269,12 +269,14 @@ interface MyApiSchema {
 
 const client = createClient<MyApiSchema>(safeFetch, 'https://api.example.com');
 
-// Автоматически соберет URL: https://example.com
+// Автоматически соберет URL: https://api.example.com/api/v1/users
 const allUsers = await client.api.v1.users.get();
 
-// Автоматически соберет URL: https://example.com/profile
+// Автоматически соберет URL: https://api.example.com/api/v1/users/profile
 const profile = await client.api.v1.users.profile.get();
 ```
+
+`api.createClient(baseUrl)` оставлен для обратной совместимости и теперь является делегатом экспортируемого `createClient`. В новом коде используйте `createClient(api, baseUrl)`: это единственная реализация, поэтому оба способа дают одинаковые URL.
 
 ---
 
@@ -285,6 +287,7 @@ const profile = await client.api.v1.users.profile.get();
 * **`api.use(...middlewares)`** – Пользовательские middleware после хуков и телеметрии, но **до** polling, concurrency, кэша и сети. Вызываются и на cache hit. **`api.prepend(...middlewares)`** – самый внешний слой, до хуков; используйте его, если onRequest-хук должен видеть изменения middleware (например, Authorization).
 * **`api.invalidate(patternOrOptions)`** – Ручной сброс SWR-кэша по тегам, строке или регулярному выражению.
 * **`api.revalidate(pattern, options)`** – Принудительный фоновый перезапрос и обновление данных в кэше.
+* **`createClient(api, baseUrl?)`** – Рекурсивный REST-клиент. **`api.createClient(baseUrl?)`** устарел и оставлен как делегат для обратной совместимости.
 * **`api.serializeCache()` / `api.hydrateCache(snapshot)`** – Сохранение и восстановление снимка кэша (включая сырые тела и метаданные записей).
 
 ## 📖 Основные опции

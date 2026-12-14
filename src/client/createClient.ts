@@ -1,70 +1,83 @@
 import type { SafeFetchInstance, FetchOptions, RequestMethod } from '../types';
 
-function normalizePath(baseUrl: string, path: string): string {
-  const base = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  const p = path.startsWith('/') ? path : `/${path}`;
-  return base + p;
+const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
+
+/**
+ * Свойства, которые Proxy не должен превращать в сегменты пути:
+ * `then` ломает await, остальные — служебные для JS и инструментов.
+ */
+const RESERVED_PROPS = new Set(['then', 'constructor', 'prototype', 'inspect']);
+
+function joinUrl(baseUrl: string | undefined, path: string): string {
+  if (!baseUrl) return path;
+
+  const base = baseUrl.replace(/\/+$/, '');
+
+  if (!path) return base || '/';
+
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+/**
+ * Собирает путь из накопленных сегментов и необязательного хвоста.
+ * Для корневого клиента basePath пустой, поэтому `/users` не превращается в `//users`.
+ */
+function buildPath(parts: string[], tail?: string): string {
+  const basePath = parts.length
+    ? '/' + parts.map(segment => encodeURIComponent(segment)).join('/')
+    : '';
+  const suffix = tail ? (tail.startsWith('/') ? tail : `/${tail}`) : '';
+
+  return `${basePath}${suffix}`;
+}
+
+/**
+ * Создаёт рекурсивный REST-клиент поверх экземпляра safeFetch.
+ *
+ * ```ts
+ * const client = createClient<MyApi>(api, 'https://api.example.com');
+ * await client.api.v1.users.get();
+ * ```
+ */
 export function createClient<T extends Record<string, any>>(
   instance: SafeFetchInstance,
   baseUrl?: string
 ): T {
-  const methods: string[] = ['get', 'post', 'put', 'patch', 'delete'];
-
-  const buildPath = (path: string) => {
-    if (!baseUrl) return path;
-    return normalizePath(baseUrl, path);
-  };
-
-  // 🔥 ИСПРАВЛЕНИЕ: Рекурсивная фабрика прокси, которая умеет накапливать сегменты пути
   const createSubProxy = (parts: string[]): any => {
-    // Создаем функцию-заглушку, чтобы прокси оставался вызываемым (callable)
+    // Функция-заглушка делает прокси вызываемым (callable)
     const targetFn = () => { };
 
     return new Proxy(targetFn, {
-      get(_, prop: string) {
-        // 🔥 ИСПРАВЛЕНИЕ: Игнорируем служебные свойства JS и символы.
-        // Это полностью защищает от поломки async/await (блокирует ложные запросы .then)
-        if (
-          typeof prop === 'symbol' ||
-          prop === 'then' ||
-          prop === 'constructor' ||
-          prop === 'prototype' ||
-          prop === 'inspect'
-        ) {
+      get(_, prop: string | symbol) {
+        if (typeof prop === 'symbol' || RESERVED_PROPS.has(prop)) {
           return undefined;
         }
 
         const lowerProp = prop.toLowerCase();
 
-        // Если вызван HTTP-метод, значит мы дошли до конца цепочки эндпоинта
-        if (methods.includes(lowerProp)) {
+        if ((HTTP_METHODS as readonly string[]).includes(lowerProp)) {
           const method = prop.toUpperCase() as RequestMethod;
 
           return (path?: string, data?: any, options?: Omit<FetchOptions, 'method' | 'body'>) => {
-            // Собираем все накопленные сегменты пути в единую строку
-            const basePath = '/' + parts.join('/');
-            // Добавляем хвостовой путь, если он передан в метод (например, .get('/123'))
-            const fullPath = `${basePath}${path ? (path.startsWith('/') ? path : `/${path}`) : ''}`;
-
-            const fetchOptions: FetchOptions = { ...options, method };
+            const fullPath = buildPath(parts, path);
+            const fetchOptions: FetchOptions = {
+              ...options,
+              method,
+            };
 
             if (data !== undefined && (method === 'POST' || method === 'PUT' || method === 'PATCH')) {
               fetchOptions.body = data;
             }
 
-            return instance(buildPath(fullPath), fetchOptions);
+            return instance(joinUrl(baseUrl, fullPath), fetchOptions);
           };
         }
 
-        // Если это не HTTP-метод, значит перед нами следующий сегмент пути API.
-        // Накапливаем его в массив и уходим на следующий уровень рекурсии прокси.
+        // Не HTTP-метод — это следующий сегмент пути API.
         return createSubProxy([...parts, prop]);
       }
     });
   };
 
-  // Корневой прокси начинает сборку с пустого массива сегментов
   return createSubProxy([]) as T;
 }
