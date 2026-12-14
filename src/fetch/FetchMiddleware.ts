@@ -76,27 +76,19 @@ export function fetchMiddleware(): Middleware {
         const xhrResult = await xhrRequest(xhrOptions);
         throwIfAborted();
 
-        response = new Response(xhrResult.data, {
+        // 204/205/304 не могут иметь тело по спецификации Fetch.
+        const nullBodyStatus =
+          xhrResult.status === 204 || xhrResult.status === 205 || xhrResult.status === 304;
+
+        response = new Response(nullBodyStatus ? null : xhrResult.body, {
           status: xhrResult.status,
           statusText: xhrResult.statusText,
           headers: xhrResult.headers,
         });
 
-        ctx.data = xhrResult.data;
+        // Не парсим и не валидируем статус здесь: это делает общий finalizer
+        // в ResponseMiddleware, поэтому raw/parse/returnMeta работают одинаково.
         ctx.response = response;
-
-        const isValid = validateStatus?.(response.status) ?? (response.status >= 200 && response.status < 300);
-        if (!isValid) {
-          const errorBody = typeof xhrResult.data === 'string' ? xhrResult.data : JSON.stringify(xhrResult.data);
-          throw new SafeFetchError(`HTTP ${response.status}: ${response.statusText}`, {
-            status: response.status,
-            statusText: response.statusText,
-            response,
-            body: errorBody,
-            request,
-            isRetryable: response.status >= 500,
-          });
-        }
 
         await next();
         throwIfAborted();

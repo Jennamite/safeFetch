@@ -316,7 +316,7 @@ const profile = await client.api.v1.users.profile.get();
 
 ### Примечания
 
-* При использовании `onUploadProgress` или `onDownloadProgress` запрос автоматически выполняется через `XMLHttpRequest` вместо `fetch`.
+* При использовании `onUploadProgress` или `onDownloadProgress` запрос автоматически выполняется через `XMLHttpRequest` вместо `fetch`. XHR-транспорт возвращает сырое тело ответа, а `parse`, `raw`, `returnMeta` и `validateStatus` применяются общим finalizer'ом так же, как для `fetch`. Таймаут обслуживается `TimeoutMiddleware`, отдельного XHR-таймера нет.
 * Для работы кэша и дедупликации по умолчанию учитываются заголовки `authorization`, `cookie`, `x-api-key`, `accept-language`. Это можно изменить глобально через `includeHeaders` при создании экземпляра. Явный `includeHeaders: []` отключает привязку к заголовкам — используйте его осознанно: в SSR/мультипользовательском окружении это может привести к выдаче чужих данных из общего кэша.
 * `staleWhileRevalidate` при включённом `cache: 'memory'` возвращает устаревшие данные и одновременно обновляет кэш в фоне.
 * Кэш хранит сырое тело ответа. `returnMeta`, `raw` и `parse` применяются при каждом чтении, поэтому их можно менять между запросами к одному и тому же URL без отдельного ключа кэша.

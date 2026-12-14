@@ -12,7 +12,41 @@ interface XHRRequestOptions {
   credentials?: RequestCredentials;
 }
 
-export function xhrRequest<T = any>({
+export interface XHRRawResult {
+  body: ArrayBuffer;
+  headers: Headers;
+  status: number;
+  statusText: string;
+}
+
+function toArrayBuffer(value: any): ArrayBuffer {
+  if (value == null) return new ArrayBuffer(0);
+
+  // `instanceof` не работает для ArrayBuffer из другого realm (jsdom/iframe),
+  // поэтому проверяем по внутреннему тегу.
+  if (Object.prototype.toString.call(value) === '[object ArrayBuffer]' || ArrayBuffer.isView(value)) {
+    const source = ArrayBuffer.isView(value)
+      ? new Uint8Array(value.buffer as ArrayBuffer, value.byteOffset, value.byteLength)
+      : new Uint8Array(value as ArrayBuffer);
+    const copy = new Uint8Array(source.byteLength);
+    copy.set(source);
+    return copy.buffer;
+  }
+
+  if (typeof value === 'string') {
+    return new TextEncoder().encode(value).buffer;
+  }
+
+  return new ArrayBuffer(0);
+}
+
+/**
+ * Выполняет XHR-запрос и возвращает только сырые данные ответа.
+ *
+ * Парсинг тела, `returnMeta` и проверка статуса выполняются общим
+ * finalizer'ом выше по pipeline — так же, как для fetch.
+ */
+export function xhrRequest({
   url,
   method,
   options,
@@ -21,13 +55,12 @@ export function xhrRequest<T = any>({
   onDownloadProgress,
   onUploadProgress,
   credentials,
-}: XHRRequestOptions): Promise<{ data: T; headers: Headers; status: number; statusText: string }> {
+}: XHRRequestOptions): Promise<XHRRawResult> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const parseMode = options.parse ?? 'auto';
 
-    if (parseMode === 'arrayBuffer') xhr.responseType = 'arraybuffer';
-    else if (parseMode === 'blob') xhr.responseType = 'blob';
+    // Всегда получаем сырое тело: парсинг делает finalizer.
+    xhr.responseType = 'arraybuffer';
 
     xhr.open(method, url, true);
 
@@ -41,9 +74,9 @@ export function xhrRequest<T = any>({
     headers.set('X-Request-Id', requestId);
     headers.forEach((value, key) => xhr.setRequestHeader(key, value));
 
-    if (options.timeout) xhr.timeout = options.timeout;
+    // Таймаут не выставляем: за него отвечает TimeoutMiddleware + abort,
+    // чтобы не было двух конкурирующих таймеров.
 
-    // 🔥 ИСПРАВЛЕНИЕ: Инкапсулируем логику отмены и очистки
     let onAbort: (() => void) | null = null;
 
     const cleanupSignalListener = () => {
@@ -57,8 +90,10 @@ export function xhrRequest<T = any>({
         reject(new SafeFetchError('Request cancelled', { isAbort: true }));
         return;
       }
+
       onAbort = () => {
         try { xhr.abort(); } catch { /* ignore */ }
+        cleanupSignalListener();
         reject(new SafeFetchError('Request cancelled', { isAbort: true }));
       };
       signal.addEventListener('abort', onAbort, { once: true });
@@ -76,9 +111,8 @@ export function xhrRequest<T = any>({
       });
     }
 
-    // Делаем колбэк асинхронным для поддержки await в кастомных функциях парсинга
-    xhr.onload = async () => {
-      cleanupSignalListener(); // 🔥 Гарантированно вычищаем слушатель при успехе
+    xhr.onload = () => {
+      cleanupSignalListener();
 
       const responseHeaders = new Headers();
       const allHeaders = xhr.getAllResponseHeaders();
@@ -93,65 +127,22 @@ export function xhrRequest<T = any>({
         });
       }
 
-      const status = xhr.status;
-      const statusText = xhr.statusText;
-
-      if (status >= 200 && status < 300) {
-        let data: any;
-        if (parseMode === 'json') {
-          try {
-            data = JSON.parse(xhr.responseText);
-          } catch {
-            data = xhr.responseText;
-          }
-        } else if (parseMode === 'text') {
-          data = xhr.responseText;
-        } else if (parseMode === 'blob' || parseMode === 'arrayBuffer') {
-          data = xhr.response;
-        } else if (typeof parseMode === 'function') {
-          const tempResponse = new Response(xhr.response, {
-            status,
-            statusText,
-            headers: responseHeaders,
-          });
-          // 🔥 ИСПРАВЛЕНИЕ: Разрешаем кастомный парсер асинхронно через await
-          data = await parseMode(tempResponse);
-        } else {
-          const contentType = responseHeaders.get('content-type') || '';
-          if (contentType.includes('application/json')) {
-            try {
-              data = JSON.parse(xhr.responseText);
-            } catch {
-              data = xhr.responseText;
-            }
-          } else {
-            data = xhr.responseText;
-          }
-        }
-
-        resolve({ data, headers: responseHeaders, status, statusText });
-      } else {
-        const errorBody = xhr.responseText;
-        reject(
-          new SafeFetchError(`HTTP ${status}: ${statusText}`, {
-            status,
-            statusText,
-            body: errorBody,
-            isRetryable: status >= 500,
-          })
-        );
-      }
+      resolve({
+        body: toArrayBuffer(xhr.response),
+        headers: responseHeaders,
+        status: xhr.status,
+        statusText: xhr.statusText,
+      });
     };
 
     xhr.onerror = () => {
-      cleanupSignalListener(); // 🔥 Вычищаем слушатель при ошибке сети
-      // 🔥 ИСПРАВЛЕНИЕ: Сетевые ошибки XHR теперь ретраятся (isRetryable: true)
+      cleanupSignalListener();
       reject(new SafeFetchError('Network Error', { isRetryable: true }));
     };
 
-    xhr.ontimeout = () => {
-      cleanupSignalListener(); // 🔥 Вычищаем слушатель при таймауте
-      reject(new SafeFetchError('Request timeout', { isAbort: true }));
+    xhr.onabort = () => {
+      cleanupSignalListener();
+      reject(new SafeFetchError('Request cancelled', { isAbort: true }));
     };
 
     let requestBody: XMLHttpRequestBodyInit | Document | null | undefined = undefined;
