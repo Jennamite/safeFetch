@@ -1,6 +1,7 @@
 import type { RequestContext, FetchOptions } from '../types';
 import type { SafeFetch } from '../core/SafeFetch';
 import { SafeFetchError } from '../errors';
+import { mergeHeaders } from '../utils/helpers';
 
 interface BatchRequest {
   ctx: RequestContext;
@@ -13,7 +14,7 @@ interface BatchRequest {
 export class BatchProcessor {
   private pending = new Map<string, BatchRequest[]>();
   private flushing = new Set<string>();
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private maxWaitMs: number;
 
   constructor(maxWaitMs?: number) {
@@ -44,7 +45,8 @@ export class BatchProcessor {
         const list = this.pending.get(key) || [];
         const item: BatchRequest = { ctx, resolve, reject };
 
-        // 🔥 ИСПРАВЛЕНИЕ: Добавлена полноценная обработка отмены для фазы flushing
+        // Обработка отмены для элемента, добавленного во время отправки пакета.
+        // Новый таймер не нужен: текущий flush перепланирует очередь в finally.
         if (!setupAbort(item, reject)) return;
 
         list.push(item);
@@ -62,38 +64,47 @@ export class BatchProcessor {
       list.push(item);
       this.pending.set(key, list);
 
-      if (!this.timer) {
-        this.scheduleFlush(instance);
-      }
+      // Ждём столько, сколько попросил первый запрос этой группы.
+      this.scheduleFlush(key, instance, ctx.options.batchMaxWaitMs);
     });
   }
 
-  private scheduleFlush(instance: SafeFetch) {
-    if (this.maxWaitMs > 0) {
-      this.timer = setTimeout(() => this.flush(instance), this.maxWaitMs);
-    } else {
-      queueMicrotask(() => this.flush(instance));
-    }
+  private scheduleFlush(key: string, instance: SafeFetch, waitMs?: number) {
+    if (this.timers.has(key)) return;
+
+    const wait = Math.max(0, waitMs ?? this.maxWaitMs);
+    const timer = setTimeout(() => {
+      this.timers.delete(key);
+      void this.flush(instance, key);
+    }, wait);
+
+    this.timers.set(key, timer);
   }
 
-  private async flush(instance: SafeFetch) {
-    const batches = Array.from(this.pending.entries());
-    this.pending.clear();
-    this.timer = null;
+  private async flush(instance: SafeFetch, key: string) {
+    const timer = this.timers.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.timers.delete(key);
+    }
 
-    for (const [key, requests] of batches) {
-      if (requests.length === 0) continue;
+    const requests = this.pending.get(key);
+    if (!requests || requests.length === 0) {
+      this.pending.delete(key);
+      return;
+    }
 
-      // Помечаем ключ батча как находящийся в процессе отправки
-      this.flushing.add(key);
+    this.pending.delete(key);
+    this.flushing.add(key);
 
+    try {
       const first = requests[0]!;
       const { url, options } = first.ctx;
-      const { batchKey, batchMaxWaitMs, ...batchOptions } = options;
+      const { batchKey, batchMaxWaitMs, signal: _signal, ...batchOptions } = options;
 
       const batchBody = {
         batch: requests.map(r => {
-          // 🔥 ИСПРАВЛЕНИЕ: Сериализация Headers, если они представлены инстансом класса Headers
+          // Сериализация Headers, если они представлены инстансом класса Headers
           let serializedHeaders: any = r.ctx.options.headers;
           if (serializedHeaders instanceof Headers) {
             const obj: Record<string, string> = {};
@@ -114,6 +125,7 @@ export class BatchProcessor {
         ...batchOptions,
         method: 'POST',
         body: JSON.stringify(batchBody),
+        headers: mergeHeaders(batchOptions.headers, { 'Content-Type': 'application/json' }),
         batch: false,
         // Внутренний запрос всегда должен вернуть данные, а не envelope/Response.
         returnMeta: false,
@@ -125,59 +137,81 @@ export class BatchProcessor {
         },
       };
 
-      try {
-        const response = await instance.request(url, mergedBatchOptions);
+      const response = await instance.request(url, mergedBatchOptions);
 
-        let parsedResponse = response;
-        if (typeof parsedResponse === 'string') {
-          try {
-            parsedResponse = JSON.parse(parsedResponse);
-          } catch {
-            // Оставляем как текст
-          }
+      let parsedResponse = response;
+      if (typeof parsedResponse === 'string') {
+        try {
+          parsedResponse = JSON.parse(parsedResponse);
+        } catch {
+          // Оставляем как текст
         }
-
-        let dataArray: any[];
-        if (Array.isArray(parsedResponse)) {
-          dataArray = parsedResponse;
-        } else if (parsedResponse && typeof parsedResponse === 'object' && Array.isArray((parsedResponse as any).data)) {
-          dataArray = (parsedResponse as any).data;
-        } else {
-          throw new SafeFetchError('Batch response must be an array or contain "data" array');
-        }
-
-        if (dataArray.length !== requests.length) {
-          throw new SafeFetchError(
-            `Batch response length mismatch: expected ${requests.length}, got ${dataArray.length}`
-          );
-        }
-
-        for (let i = 0; i < requests.length; i++) {
-          const req = requests[i]!;
-
-          // 🔥 ИСПРАВЛЕНИЕ: Сначала снимаем обработчик, чтобы предотвратить гонку утечек
-          if (req.cleanup) req.cleanup();
-
-          if (req.signal?.aborted) {
-            req.reject(new SafeFetchError('Request cancelled', { isAbort: true, request: req.ctx.request }));
-          } else {
-            req.resolve(dataArray[i]);
-          }
-        }
-      } catch (err) {
-        for (const req of requests) {
-          // 🔥 ИСПРАВЛЕНИЕ: Гарантированная очистка слушателей при падении
-          if (req.cleanup) req.cleanup();
-          req.reject(err);
-        }
-      } finally {
-        // Фаза сброса для данного ключа завершена
-        this.flushing.delete(key);
       }
-    }
 
-    if (this.pending.size > 0) {
-      this.scheduleFlush(instance);
+      let dataArray: any[];
+      if (Array.isArray(parsedResponse)) {
+        dataArray = parsedResponse;
+      } else if (parsedResponse && typeof parsedResponse === 'object' && Array.isArray((parsedResponse as any).data)) {
+        dataArray = (parsedResponse as any).data;
+      } else {
+        throw new SafeFetchError('Batch response must be an array or contain "data" array');
+      }
+
+      if (dataArray.length !== requests.length) {
+        throw new SafeFetchError(
+          `Batch response length mismatch: expected ${requests.length}, got ${dataArray.length}`
+        );
+      }
+
+      for (let i = 0; i < requests.length; i++) {
+        const req = requests[i]!;
+
+        // Сначала снимаем обработчик, чтобы предотвратить гонку утечек
+        if (req.cleanup) req.cleanup();
+
+        if (req.signal?.aborted) {
+          req.reject(new SafeFetchError('Request cancelled', { isAbort: true, request: req.ctx.request }));
+          continue;
+        }
+
+        const item = dataArray[i];
+
+        if (item === undefined) {
+          req.reject(new SafeFetchError(`Batch response item ${i} is missing`));
+          continue;
+        }
+
+        // Сохраняем по-элементные статусы/ошибки, если сервер их вернул.
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const itemObject = item as any;
+          const status = Number(itemObject.status);
+          const hasStatus = Number.isFinite(status);
+
+          if (hasStatus || itemObject.error !== undefined) {
+            req.ctx.metadata.batch = {
+              index: i,
+              ...(hasStatus ? { status } : {}),
+              ...(itemObject.error !== undefined ? { error: itemObject.error } : {}),
+            };
+          }
+        }
+
+        req.resolve(item);
+      }
+    } catch (err) {
+      for (const req of requests) {
+        // Гарантированная очистка слушателей при падении
+        if (req.cleanup) req.cleanup();
+        req.reject(err);
+      }
+    } finally {
+      this.flushing.delete(key);
+
+      // Запросы, пришедшие во время отправки, образуют следующий пакет.
+      const remaining = this.pending.get(key);
+      if (remaining && remaining.length > 0) {
+        this.scheduleFlush(key, instance, remaining[0]?.ctx.options.batchMaxWaitMs);
+      }
     }
   }
 
