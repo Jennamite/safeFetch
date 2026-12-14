@@ -161,6 +161,24 @@ await api.post('/orders', body, {
 
 Текущий номер попытки доступен как `ctx.metadata.retryCount` (начиная с `0`) в хуках и телеметрии.
 
+### 🔄 Polling (опрос)
+
+`pollInterval` сам по себе больше не запускает бесконечную сеть. Чтобы получать обновления, передайте `onPoll`:
+
+```typescript
+const controller = new AbortController();
+
+const first = await api.get('/live', {
+  pollInterval: 5000,
+  signal: controller.signal,
+  onPoll: (data) => render(data),
+});
+
+controller.abort(); // останавливает таймер и фоновые запросы
+```
+
+Базовый запрос возвращает первое значение как обычно, а результаты фоновых опросов приходят в `onPoll`. Без `onPoll` polling отключается с предупреждением в консоли.
+
 ---
 
 ## 🧅 Архитектура Middleware (Onion Pattern)
@@ -313,6 +331,8 @@ const profile = await client.api.v1.users.profile.get();
 | `onUploadProgress` | `(progress) => void` | – | Прогресс загрузки (работает только в браузере через XHR) |
 | `onDownloadProgress` | `(progress) => void` | – | Прогресс скачивания (только XHR) |
 | `returnMeta` | `boolean` | `false` | Если `true` , возвращает объект с мета-информацией (статус, заголовки и т.д.) |
+| `pollInterval` | `number` | – | Интервал фонового опроса в миллисекундах; требует `onPoll` |
+| `onPoll` | `(data, ctx) => void` | – | Подписчик результатов polling |
 
 ### Примечания
 

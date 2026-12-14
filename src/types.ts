@@ -52,8 +52,10 @@ export interface FetchOptions extends Omit<RequestInit, 'cache' | 'body'> {
   staleWhileRevalidate?: boolean;
   /** Теги для инвалидации кэша */
   tags?: string[];
-  /** Интервал опроса в миллисекундах (автоматически повторять запрос) */
+  /** Интервал опроса в миллисекундах (требует onPoll) */
   pollInterval?: number;
+  /** Подписчик polling: вызывается с данными каждого фонового запроса */
+  onPoll?: (data: any, ctx: RequestContext) => void | Promise<void>;
   /** Идентификатор запроса (можно передать строку или функцию генерации) */
   requestId?: string | (() => string);
   /** Прогресс загрузки (только в браузере через XHR) */

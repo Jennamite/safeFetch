@@ -1,12 +1,20 @@
-import type { Middleware } from '../types';
+import type { Middleware, FetchOptions } from '../types';
 import type { SafeFetch } from '../core/SafeFetch';
 
 export function pollingMiddleware(instance: SafeFetch): Middleware {
   return async (ctx, next) => {
     // Берем pollInterval с учетом дефолтных настроек инстанса
     const pollInterval = ctx.options.pollInterval ?? instance.defaults.pollInterval;
+    const onPoll = ctx.options.onPoll;
 
-    if (!pollInterval) {
+    if (!pollInterval || pollInterval <= 0) {
+      await next();
+      return;
+    }
+
+    // Без подписчика polling превращался в бесконечную сеть после resolve.
+    if (!onPoll) {
+      console.warn('[safeFetch] pollInterval is ignored without an onPoll callback');
       await next();
       return;
     }
@@ -17,43 +25,74 @@ export function pollingMiddleware(instance: SafeFetch): Middleware {
     // Если первый запрос упал с ошибкой, полинг не запускаем
     if (ctx.error) return;
 
+    const externalSignal = ctx.options.signal;
+    let stopped = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
+    const clearTimer = () => {
+      if (timeoutId !== null) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      delete ctx.metadata.pollTimer;
+    };
+
+    const removeListeners = () => {
+      ctx.controller.signal.removeEventListener('abort', onAbort);
+      externalSignal?.removeEventListener('abort', onAbort);
+    };
+
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      removeListeners();
+    };
+
+    const onAbort = () => stop();
+
+    const isAborted = () =>
+      stopped || ctx.controller.signal.aborted || externalSignal?.aborted === true;
+
+    const schedule = () => {
+      if (isAborted()) return;
+
+      timeoutId = setTimeout(poll, pollInterval);
+      ctx.metadata.pollTimer = timeoutId;
+    };
+
     const poll = async () => {
-      if (ctx.controller.signal.aborted) return;
+      timeoutId = null;
+      if (isAborted()) return;
 
       try {
-        // Переменная _poll содержит старое значение, а в optionsWithoutPoll
-        // свойства pollInterval вообще не будет (оно не будет равно undefined, его там просто нет).
-        // Это идеально подходит под правило exactOptionalPropertyTypes.
-        const { pollInterval: _poll, ...optionsWithoutPoll } = ctx.options;
+        const { pollInterval: _poll, onPoll: _onPoll, ...optionsWithoutPoll } = ctx.options;
 
-        // Передаем маркер обхода глобальных настроек
+        const pollOptions: FetchOptions = { ...optionsWithoutPoll };
+        // Маркер обхода глобальных настроек, чтобы дочерний запрос не включил polling снова.
         if (instance.defaults.pollInterval) {
-          (optionsWithoutPoll as any)._skipGlobalPoll = true;
+          (pollOptions as any)._skipGlobalPoll = true;
+        }
+        if (externalSignal) {
+          pollOptions.signal = externalSignal;
         }
 
-        const result = await instance.request(ctx.url, optionsWithoutPoll);
+        const result = await instance.request(ctx.url, pollOptions);
 
-        // Обновляем данные в текущем контексте
-        ctx.data = result;
+        // Не обновляем ctx.data после resolve: данные отдаём подписчику.
+        if (!isAborted()) {
+          await onPoll(result, ctx);
+        }
       } catch {
-        /* Игнорируем фоновые ошибки сети */
+        /* Игнорируем фоновые ошибки сети и ошибки callback, polling продолжается */
       } finally {
-        if (!ctx.controller.signal.aborted) {
-          timeoutId = setTimeout(poll, pollInterval);
-        }
+        schedule();
       }
     };
 
-    const onAbort = () => {
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-      }
-    };
     ctx.controller.signal.addEventListener('abort', onAbort, { once: true });
+    externalSignal?.addEventListener('abort', onAbort, { once: true });
 
-    // Запускаем первый фоновый интервал полинга
-    timeoutId = setTimeout(poll, pollInterval);
+    schedule();
   };
 }
